@@ -19,6 +19,12 @@ pub enum CoreError {
 
     #[error("Invalid frontmatter: {0}")]
     Frontmatter(String),
+
+    #[error("Invalid query: {0}")]
+    Query(String),
+
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

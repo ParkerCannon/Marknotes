@@ -4,6 +4,8 @@ import type {
   GraphData,
   Note,
   NoteMeta,
+  QueryResult,
+  SavedQuery,
   VaultInfo,
 } from './types';
 
@@ -27,5 +29,8 @@ export const api = {
     invoke<CanvasMeta>('write_canvas', { root, path, content }),
   createCanvas: (root: string, title: string | null) =>
     invoke<CanvasMeta>('create_canvas', { root, title }),
+  runQuery: (root: string, query: string) =>
+    invoke<QueryResult>('run_query', { root, query }),
+  savedQueries: (root: string) => invoke<SavedQuery[]>('saved_queries', { root }),
   deleteNote: (root: string, path: string) => invoke<void>('delete_note', { root, path }),
 };

@@ -77,3 +77,42 @@ export interface CanvasDocument {
   edges: CanvasEdge[];
   [key: string]: unknown;
 }
+
+export interface SortSpec {
+  field: string;
+  direction: 'asc' | 'desc';
+}
+
+export interface MarknotesQuery {
+  version: number;
+  name?: string | null;
+  where?: Record<string, unknown>;
+  sort?: SortSpec[];
+  columns?: string[];
+  limit?: number;
+}
+
+export interface QueryCell {
+  field: string;
+  value: string;
+}
+
+export interface QueryRow {
+  path: string;
+  title: string;
+  cells: QueryCell[];
+}
+
+export interface QueryResult {
+  columns: string[];
+  rows: QueryRow[];
+  total: number;
+  truncated: boolean;
+}
+
+export interface SavedQuery {
+  path: string;
+  noteTitle: string;
+  name: string;
+  query: MarknotesQuery;
+}

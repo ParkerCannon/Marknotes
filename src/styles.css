@@ -677,6 +677,157 @@ button {
   -webkit-line-clamp: 4;
 }
 
+.query-select {
+  height: 34px;
+  min-width: 150px;
+  max-width: 240px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.query-view {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.query-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.1fr);
+}
+
+.query-editor,
+.query-results {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.query-editor {
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.query-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.query-section-head strong {
+  font-size: 13px;
+}
+
+.query-section-head span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.mql-editor {
+  flex: 1;
+  min-height: 180px;
+  width: 100%;
+  resize: none;
+  border: none;
+  outline: none;
+  padding: 18px 20px;
+  background: transparent;
+  color: #2b3a2d;
+  font-family: "Cascadia Code", "Consolas", ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  tab-size: 2;
+}
+
+.query-error {
+  padding: 8px 14px;
+  border-top: 1px solid rgba(156, 74, 66, 0.25);
+  background: rgba(156, 74, 66, 0.08);
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.query-help {
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.query-help code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+.query-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.query-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.query-table th,
+.query-table td {
+  max-width: 240px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.query-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.query-table tbody tr {
+  cursor: pointer;
+}
+
+.query-table tbody tr:hover {
+  background: var(--accent-soft);
+}
+
+.query-placeholder {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .sidebar-scrim,
 .fab,
 .mobile-only {
@@ -803,8 +954,30 @@ button {
     display: none;
   }
 
-  .canvas-select {
+  .canvas-select,
+  .query-select {
     min-width: 96px;
+  }
+
+  .query-body {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .query-editor {
+    flex: 0 0 auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .mql-editor {
+    min-height: 200px;
+  }
+
+  .query-results {
+    flex: 0 0 auto;
+    min-height: 280px;
   }
 
   .statusbar {

@@ -2,13 +2,13 @@
 
 A local-first Markdown thinking space with notes, graph, and canvas views.
 
-> Status: early development. The Windows app includes plain notes, a link graph, and JSON Canvas boards. Android, structured queries, encrypted backups, and local AI are planned.
+> Status: early development. The Windows app includes plain notes, a link graph, JSON Canvas boards, and MQL queries. Android, encrypted backups, and local AI are planned.
 
 ## Why Marknotes
 
 - Plain `.md` files in a folder you own.
 - Notes, wikilink graph, and note-backed canvas cards.
-- Built-in properties, queries, and structured views.
+- Built-in MQL queries saved as ordinary Markdown notes.
 - Designed for desktop and phone from the start.
 - No accounts, telemetry, or required cloud service.
 - Optional encrypted backups to a cloud-synced folder.

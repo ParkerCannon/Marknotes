@@ -5,6 +5,7 @@ import CanvasView from './CanvasView';
 import Editor from './Editor';
 import GraphView from './GraphView';
 import Preview from './Preview';
+import QueryView from './QueryView';
 import type { Note, NoteMeta, VaultInfo } from './types';
 
 const SAVE_DELAY_MS = 650;
@@ -31,7 +32,7 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('Starting…');
   const [preview, setPreview] = useState(false);
-  const [view, setView] = useState<'notes' | 'graph' | 'canvas'>('notes');
+  const [view, setView] = useState<'notes' | 'graph' | 'canvas' | 'query'>('notes');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [focusToken, setFocusToken] = useState(0);
 
@@ -282,6 +283,14 @@ export default function App() {
           >
             Canvas
           </button>
+          <button
+            role="tab"
+            aria-selected={view === 'query'}
+            className={view === 'query' ? 'is-active' : ''}
+            onClick={() => setView('query')}
+          >
+            Query
+          </button>
         </div>
         <div className="top-actions">
           <button className="button subtle" onClick={() => void openFolder()}>
@@ -355,6 +364,12 @@ export default function App() {
             <CanvasView
               root={vault.path}
               notes={notes}
+              onOpenNote={(path) => void loadNote(path)}
+              onStatus={setStatus}
+            />
+          ) : view === 'query' && vault ? (
+            <QueryView
+              root={vault.path}
               onOpenNote={(path) => void loadNote(path)}
               onStatus={setStatus}
             />

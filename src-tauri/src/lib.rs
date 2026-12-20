@@ -1,6 +1,7 @@
 use marknotes_core::{
     links::GraphData,
     model::{CanvasMeta, Note, NoteMeta, VaultInfo},
+    query::{self, QueryResult, SavedQuery},
     vault::{self, Vault},
 };
 
@@ -112,6 +113,21 @@ fn create_canvas(root: String, title: Option<String>) -> Result<CanvasMeta, Stri
 }
 
 #[tauri::command]
+fn run_query(root: String, query: String) -> Result<QueryResult, String> {
+    let parsed = query::parse_query(&query).map_err(|error| error.to_string())?;
+    Vault::open(root)
+        .and_then(|vault| vault.run_query(&parsed))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn saved_queries(root: String) -> Result<Vec<SavedQuery>, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.saved_queries())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn delete_note(root: String, path: String) -> Result<(), String> {
     Vault::open(root)
         .and_then(|vault| vault.delete_note(&path))
@@ -135,6 +151,8 @@ pub fn run() {
             read_canvas,
             write_canvas,
             create_canvas,
+            run_query,
+            saved_queries,
             delete_note
         ])
         .run(tauri::generate_context!())

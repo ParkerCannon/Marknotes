@@ -2,6 +2,7 @@ pub mod error;
 pub mod frontmatter;
 pub mod links;
 pub mod model;
+pub mod query;
 pub mod vault;
 
 pub use error::{CoreError, Result};

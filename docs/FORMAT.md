@@ -16,9 +16,31 @@ A Marknotes vault is a folder of plain files. The Markdown file is the source of
 - Wikilinks: `[[Note]]`, `[[Note#Heading]]`, `[[Note|Alias]]`.
 - Embeds: `![[Note]]`.
 - Callouts: `> [!note]`.
-- Query blocks: fenced code blocks tagged `marknotes-query`, with a versioned `mql` field.
+- Query blocks: fenced code blocks tagged `marknotes-query`, containing MQL v1 JSON.
 
 Every extension degrades to readable text or a code block in other editors.
+
+## Queries (MQL v1)
+
+A query is JSON inside a `marknotes-query` fenced block, or the same JSON entered directly in the Query view. Queries saved inside notes appear automatically in the Query view.
+
+```markdown
+```marknotes-query
+{
+  "version": 1,
+  "name": "Active ideas",
+  "where": {
+    "tags": { "$contains": "idea" },
+    "status": "active"
+  },
+  "sort": [{ "field": "modified", "direction": "desc" }],
+  "columns": ["title", "status", "tags", "modified"],
+  "limit": 50
+}
+```
+```
+
+Fields include `title`, `path`, `tags`, `modified`, `links`, `content`, and any frontmatter key. Frontmatter keys can also be addressed as `frontmatter.<key>`. Logical keys `$and`, `$or`, and `$not` combine conditions. Value operators include `$eq`, `$ne`, `$contains`, `$startsWith`, `$endsWith`, `$in`, `$exists`, `$gt`, `$gte`, `$lt`, and `$lte`.
 
 ## Canvas
 
