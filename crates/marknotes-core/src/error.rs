@@ -25,6 +25,15 @@ pub enum CoreError {
 
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+
+    #[error("Backup error: {0}")]
+    Backup(String),
+
+    #[error("Encryption error: {0}")]
+    Encrypt(#[from] age::EncryptError),
+
+    #[error("Decryption error: {0}")]
+    Decrypt(#[from] age::DecryptError),
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

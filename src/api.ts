@@ -1,5 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
+  BackupMode,
+  BackupResult,
+  BackupSettings,
+  BackupStatus,
   CanvasMeta,
   GraphData,
   Note,
@@ -32,5 +36,13 @@ export const api = {
   runQuery: (root: string, query: string) =>
     invoke<QueryResult>('run_query', { root, query }),
   savedQueries: (root: string) => invoke<SavedQuery[]>('saved_queries', { root }),
+  backupSettings: () => invoke<BackupSettings>('backup_settings'),
+  configureBackup: (root: string, folder: string, enabled: boolean, mode: BackupMode) =>
+    invoke<BackupSettings>('configure_backup', { root, folder, enabled, mode }),
+  backupStatus: (root: string) => invoke<BackupStatus>('backup_status', { root }),
+  backupNow: (root: string, mode: BackupMode) =>
+    invoke<BackupResult>('backup_now', { root, mode }),
+  restoreBackup: (archive: string, target: string) =>
+    invoke<string>('restore_backup', { archive, target }),
   deleteNote: (root: string, path: string) => invoke<void>('delete_note', { root, path }),
 };

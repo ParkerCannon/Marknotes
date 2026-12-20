@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { api } from './api';
+import BackupView from './BackupView';
 import CanvasView from './CanvasView';
 import Editor from './Editor';
 import GraphView from './GraphView';
@@ -32,7 +33,7 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('Starting…');
   const [preview, setPreview] = useState(false);
-  const [view, setView] = useState<'notes' | 'graph' | 'canvas' | 'query'>('notes');
+  const [view, setView] = useState<'notes' | 'graph' | 'canvas' | 'query' | 'backup'>('notes');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [focusToken, setFocusToken] = useState(0);
 
@@ -40,6 +41,23 @@ export default function App() {
   const activePathRef = useRef<string | null>(null);
   const pending = useRef<Record<string, string>>({});
   const timers = useRef<Record<string, number>>({});
+  const backupQueue = useRef<Promise<void>>(Promise.resolve());
+
+  const autoBackup = useCallback((kind: 'daily' | 'continuous') => {
+    const run = async () => {
+      const root = vaultRef.current?.path;
+      if (!root) return;
+      try {
+        const settings = await api.backupSettings();
+        if (!settings.enabled) return;
+        if (kind === 'continuous' && settings.mode !== 'continuous') return;
+        await api.backupNow(root, kind);
+      } catch (error) {
+        setStatus(`Auto backup failed: ${message(error)}`);
+      }
+    };
+    backupQueue.current = backupQueue.current.then(run, run);
+  }, []);
 
   const save = useCallback(async (path: string, content: string) => {
     const root = vaultRef.current?.path;
@@ -52,10 +70,11 @@ export default function App() {
         setNote((current) => (current ? { ...current, meta, content } : current));
       }
       setStatus(`Saved ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(new Date())}`);
+      autoBackup('continuous');
     } catch (error) {
       setStatus(`Save failed: ${message(error)}`);
     }
-  }, []);
+  }, [autoBackup]);
 
   const flush = useCallback(
     (path: string, content: string) => {
@@ -120,8 +139,9 @@ export default function App() {
       setVault({ ...info, noteCount: items.length });
       if (items[0]) await loadNote(items[0].path, info.path);
       setStatus(`Opened ${info.name}`);
+      autoBackup('daily');
     },
-    [loadNote, refreshNotes],
+    [autoBackup, loadNote, refreshNotes],
   );
 
   useEffect(() => {
@@ -177,10 +197,11 @@ export default function App() {
       await loadNote(created.meta.path, root);
       setFocusToken((token) => token + 1);
       setStatus('Note created');
+      autoBackup('continuous');
     } catch (error) {
       setStatus(`Could not create note: ${message(error)}`);
     }
-  }, [loadNote, query, refreshNotes]);
+  }, [autoBackup, loadNote, query, refreshNotes]);
 
   const renameCurrent = useCallback(async () => {
     const root = vaultRef.current?.path;
@@ -195,10 +216,11 @@ export default function App() {
       setNote((current) => (current ? { ...current, meta } : current));
       await refreshNotes(root, query);
       setStatus(`Renamed to ${next}`);
+      autoBackup('continuous');
     } catch (error) {
       setStatus(`Rename failed: ${message(error)}`);
     }
-  }, [flush, query, refreshNotes]);
+  }, [autoBackup, flush, query, refreshNotes]);
 
   const deleteCurrent = useCallback(async () => {
     const root = vaultRef.current?.path;
@@ -213,10 +235,11 @@ export default function App() {
       const items = await refreshNotes(root, query);
       if (items[0]) await loadNote(items[0].path, root);
       setStatus('Note deleted');
+      autoBackup('continuous');
     } catch (error) {
       setStatus(`Delete failed: ${message(error)}`);
     }
-  }, [flush, loadNote, query, refreshNotes]);
+  }, [autoBackup, flush, loadNote, query, refreshNotes]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -290,6 +313,14 @@ export default function App() {
             onClick={() => setView('query')}
           >
             Query
+          </button>
+          <button
+            role="tab"
+            aria-selected={view === 'backup'}
+            className={view === 'backup' ? 'is-active' : ''}
+            onClick={() => setView('backup')}
+          >
+            Backup
           </button>
         </div>
         <div className="top-actions">
@@ -373,6 +404,8 @@ export default function App() {
               onOpenNote={(path) => void loadNote(path)}
               onStatus={setStatus}
             />
+          ) : view === 'backup' && vault ? (
+            <BackupView root={vault.path} onStatus={setStatus} />
           ) : note ? (
             <>
               <div className="note-header">

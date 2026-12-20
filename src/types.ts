@@ -116,3 +116,35 @@ export interface SavedQuery {
   name: string;
   query: MarknotesQuery;
 }
+
+export type BackupMode = 'daily' | 'continuous';
+
+export interface BackupSettings {
+  enabled: boolean;
+  folder: string;
+  mode: BackupMode;
+  identity: string;
+  recipient: string;
+  lastSnapshot: string | null;
+  lastBatch: string | null;
+}
+
+export interface BackupStatus {
+  enabled: boolean;
+  folder: string;
+  mode: BackupMode;
+  recipient: string;
+  lastSnapshot: string | null;
+  lastBatch: string | null;
+  snapshotCount: number;
+  batchCount: number;
+  pendingChanges: number;
+}
+
+export interface BackupResult {
+  created: boolean;
+  kind: string;
+  path: string;
+  message: string;
+  pendingChanges: number;
+}

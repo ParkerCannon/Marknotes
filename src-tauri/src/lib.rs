@@ -1,9 +1,19 @@
 use marknotes_core::{
+    backup::{self, BackupMode, BackupResult, BackupSettings, BackupStatus},
     links::GraphData,
     model::{CanvasMeta, Note, NoteMeta, VaultInfo},
     query::{self, QueryResult, SavedQuery},
     vault::{self, Vault},
 };
+use std::path::Path;
+
+fn parse_backup_mode(mode: &str) -> Result<BackupMode, String> {
+    match mode {
+        "daily" => Ok(BackupMode::Daily),
+        "continuous" => Ok(BackupMode::Continuous),
+        other => Err(format!("Unknown backup mode: {other}")),
+    }
+}
 
 #[tauri::command]
 fn default_vault_path() -> Result<String, String> {
@@ -128,6 +138,38 @@ fn saved_queries(root: String) -> Result<Vec<SavedQuery>, String> {
 }
 
 #[tauri::command]
+fn backup_settings() -> Result<BackupSettings, String> {
+    backup::load_settings().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn configure_backup(
+    root: String,
+    folder: String,
+    enabled: bool,
+    mode: String,
+) -> Result<BackupSettings, String> {
+    let mode = parse_backup_mode(&mode)?;
+    backup::configure(Path::new(&root), folder, enabled, mode).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn backup_status(root: String) -> Result<BackupStatus, String> {
+    backup::status(Path::new(&root)).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn backup_now(root: String, mode: String) -> Result<BackupResult, String> {
+    let mode = parse_backup_mode(&mode)?;
+    backup::backup_now(Path::new(&root), mode).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn restore_backup(archive: String, target: String) -> Result<String, String> {
+    backup::restore(Path::new(&archive), Path::new(&target)).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn delete_note(root: String, path: String) -> Result<(), String> {
     Vault::open(root)
         .and_then(|vault| vault.delete_note(&path))
@@ -153,6 +195,11 @@ pub fn run() {
             create_canvas,
             run_query,
             saved_queries,
+            backup_settings,
+            configure_backup,
+            backup_status,
+            backup_now,
+            restore_backup,
             delete_note
         ])
         .run(tauri::generate_context!())

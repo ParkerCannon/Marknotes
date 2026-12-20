@@ -2,7 +2,7 @@
 
 A local-first Markdown thinking space with notes, graph, and canvas views.
 
-> Status: early development. The Windows app includes plain notes, a link graph, JSON Canvas boards, and MQL queries. Android, encrypted backups, and local AI are planned.
+> Status: early development. The Windows app includes plain notes, a link graph, JSON Canvas boards, MQL queries, and encrypted folder backups. Android and local AI are planned.
 
 ## Why Marknotes
 
@@ -41,6 +41,8 @@ npm run check
 ```
 
 A default vault is created at `Documents\Marknotes` on Windows. You can open any other folder from the app.
+
+Open the **Backup** tab to choose an external folder and enable encrypted backups. A daily snapshot is created on startup; continuous mode also writes small encrypted batches after note changes. Keep the recovery key somewhere safe if you want to restore on another device.
 
 ## License
 

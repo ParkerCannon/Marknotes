@@ -48,4 +48,10 @@ Canvas files use JSON Canvas 1.0 (`.canvas`). New text cards are backed by `.md`
 
 ## Backups
 
-Backups are stored outside the vault. Daily snapshots are encrypted archives (`tar.zst.age`). Continuous backups, when enabled, append encrypted incremental batches that are replayed over the latest full snapshot.
+Backups are stored outside the vault in a folder chosen by the user. Settings live in app data at `Marknotes/backup.json` and include an age x25519 recipient and identity. The recipient encrypts archives; the identity is required to decrypt them, so keep a copy in a separate secure place if another device must restore them.
+
+- Daily snapshots are named `marknotes-snapshot-*.tar.zst.age` and contain the full vault. At most one is created per local day.
+- Continuous mode adds `marknotes-batch-*.tar.zst.age` files containing only files whose SHA-256 hash changed since the last backup, plus a `.marknotes-batch.json` deletion manifest.
+- Archives are a tar stream compressed with zstd and encrypted with age. They are opaque without the identity.
+- Restore requires an empty target folder, decrypts one archive, unpacks it, and applies any deletion manifest inside it. To reach the latest state, restore the most recent snapshot first, then replay later batches in filename order.
+- Dotfiles and the backup folder itself are excluded from archives.
