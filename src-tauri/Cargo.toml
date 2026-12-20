@@ -1,0 +1,13 @@
+[package]
+name = "marknotes-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+marknotes-core = { path = "../crates/marknotes-core" }
+tauri = { version = "2.13.0", features = [] }
+tauri-plugin-dialog = "2.9.0"
+
+[build-dependencies]
+tauri-build = { version = "2.5.0", features = [] }

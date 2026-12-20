@@ -1,0 +1,142 @@
+use marknotes_core::{
+    links::GraphData,
+    model::{CanvasMeta, Note, NoteMeta, VaultInfo},
+    vault::{self, Vault},
+};
+
+#[tauri::command]
+fn default_vault_path() -> Result<String, String> {
+    vault::default_vault_path()
+        .map(|path| path.to_string_lossy().to_string())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn ensure_default_vault() -> Result<VaultInfo, String> {
+    let path = vault::default_vault_path().map_err(|error| error.to_string())?;
+    Vault::open(path)
+        .and_then(|vault| vault.info())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_vault(path: String) -> Result<VaultInfo, String> {
+    Vault::open(path)
+        .and_then(|vault| vault.info())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_notes(root: String, query: Option<String>) -> Result<Vec<NoteMeta>, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.list_notes(query.as_deref()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn read_note(root: String, path: String) -> Result<Note, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.read_note(&path))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn write_note(root: String, path: String, content: String) -> Result<NoteMeta, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.write_note(&path, &content))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn create_note(
+    root: String,
+    folder: Option<String>,
+    title: Option<String>,
+) -> Result<Note, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.create_note(folder.as_deref(), title.as_deref()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn rename_note(root: String, from: String, to: String) -> Result<NoteMeta, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.rename_note(&from, &to))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn graph_data(
+    root: String,
+    focus: Option<String>,
+    depth: Option<usize>,
+    max_nodes: Option<usize>,
+) -> Result<GraphData, String> {
+    Vault::open(root)
+        .and_then(|vault| {
+            vault.graph(
+                focus.as_deref(),
+                depth.unwrap_or(1),
+                max_nodes.unwrap_or(1200),
+            )
+        })
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_canvases(root: String) -> Result<Vec<CanvasMeta>, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.list_canvases())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn read_canvas(root: String, path: String) -> Result<String, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.read_canvas(&path))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn write_canvas(root: String, path: String, content: String) -> Result<CanvasMeta, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.write_canvas(&path, &content))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn create_canvas(root: String, title: Option<String>) -> Result<CanvasMeta, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.create_canvas(title.as_deref()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn delete_note(root: String, path: String) -> Result<(), String> {
+    Vault::open(root)
+        .and_then(|vault| vault.delete_note(&path))
+        .map_err(|error| error.to_string())
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            default_vault_path,
+            ensure_default_vault,
+            open_vault,
+            list_notes,
+            read_note,
+            write_note,
+            create_note,
+            rename_note,
+            graph_data,
+            list_canvases,
+            read_canvas,
+            write_canvas,
+            create_canvas,
+            delete_note
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Marknotes");
+}
