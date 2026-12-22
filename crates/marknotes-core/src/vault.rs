@@ -1,6 +1,6 @@
 use crate::{
     error::{CoreError, Result},
-    frontmatter,
+    frontmatter, hex_lower,
     model::{CanvasMeta, Note, NoteMeta, VaultInfo},
 };
 use chrono::DateTime;
@@ -312,7 +312,7 @@ pub fn default_vault_path() -> Result<PathBuf> {
 fn hash(content: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(content.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex_lower(&hasher.finalize()[..])
 }
 
 fn sanitize_filename(title: &str) -> String {

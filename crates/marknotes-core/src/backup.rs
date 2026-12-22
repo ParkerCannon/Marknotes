@@ -1,4 +1,7 @@
-use crate::error::{CoreError, Result};
+use crate::{
+    error::{CoreError, Result},
+    hex_lower,
+};
 use age::secrecy::ExposeSecret;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
@@ -354,7 +357,7 @@ fn file_hashes(root: &Path, files: &[PathBuf]) -> Result<HashMap<String, String>
         hasher.update(&bytes);
         hashes.insert(
             relative_path(root, file)?,
-            format!("{:x}", hasher.finalize()),
+            hex_lower(&hasher.finalize()[..]),
         );
     }
     Ok(hashes)
