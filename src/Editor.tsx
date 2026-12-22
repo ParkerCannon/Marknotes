@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { tags } from '@lezer/highlight';
 import { basicSetup } from 'codemirror';
 import { markdown } from '@codemirror/lang-markdown';
 
@@ -17,7 +19,7 @@ const theme = EditorView.theme(
     '&': {
       height: '100%',
       backgroundColor: 'transparent',
-      color: '#262822',
+      color: 'var(--text)',
       fontSize: '16px',
     },
     '.cm-scroller': {
@@ -25,24 +27,51 @@ const theme = EditorView.theme(
       lineHeight: '1.75',
       padding: '28px 32px 160px',
     },
-    '.cm-content': { caretColor: '#4f6f52', maxWidth: '820px', margin: '0 auto' },
-    '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#4f6f52' },
+    '.cm-content': { caretColor: 'var(--editor-caret)', maxWidth: '820px', margin: '0 auto' },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--editor-caret)' },
     '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
-      backgroundColor: '#dce7dc',
+      backgroundColor: 'var(--editor-selection)',
     },
-    '.cm-gutters': { backgroundColor: 'transparent', color: '#9a9c94', border: 'none' },
-    '.cm-activeLine': { backgroundColor: 'rgba(79, 111, 82, 0.055)' },
+    '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--editor-gutter)', border: 'none' },
+    '.cm-activeLine': { backgroundColor: 'var(--editor-active-line)' },
     '.cm-activeLineGutter': { backgroundColor: 'transparent' },
-    '.cm-panels': { backgroundColor: '#f7f6f3', color: '#262822' },
+    '.cm-panels': { backgroundColor: 'var(--bg)', color: 'var(--text)' },
     '.cm-tooltip': {
-      backgroundColor: '#ffffff',
-      border: '1px solid #deddd7',
+      backgroundColor: 'var(--surface)',
+      border: '1px solid var(--border)',
       borderRadius: '10px',
-      boxShadow: '0 12px 30px rgba(38, 40, 34, 0.12)',
+      boxShadow: 'var(--shadow-tooltip)',
+    },
+    '.cm-selectionMatch': { backgroundColor: 'var(--editor-selection-match)' },
+    '.cm-matchingBracket': {
+      backgroundColor: 'var(--editor-matching-bracket)',
+      outline: '1px solid var(--editor-matching-bracket)',
     },
   },
   { dark: false },
 );
+
+const highlightStyle = HighlightStyle.define([
+  { tag: tags.heading, color: 'var(--syntax-heading)', fontWeight: '700' },
+  { tag: tags.strong, color: 'var(--syntax-strong)', fontWeight: '700' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: [tags.link, tags.url], color: 'var(--syntax-link)', textDecoration: 'underline' },
+  { tag: tags.monospace, color: 'var(--syntax-code)' },
+  { tag: tags.quote, color: 'var(--syntax-quote)', fontStyle: 'italic' },
+  { tag: tags.list, color: 'var(--syntax-list)' },
+  { tag: [tags.contentSeparator, tags.meta, tags.processingInstruction], color: 'var(--syntax-meta)' },
+  { tag: tags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
+  { tag: tags.keyword, color: 'var(--syntax-keyword)' },
+  { tag: [tags.string, tags.character, tags.attributeValue], color: 'var(--syntax-string)' },
+  { tag: [tags.number, tags.integer, tags.float, tags.bool, tags.null, tags.atom], color: 'var(--syntax-number)' },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: 'var(--syntax-type)' },
+  { tag: [tags.propertyName, tags.attributeName, tags.labelName], color: 'var(--syntax-property)' },
+  { tag: [tags.operator, tags.operatorKeyword], color: 'var(--syntax-operator)' },
+  { tag: [tags.variableName, tags.definition(tags.variableName)], color: 'var(--syntax-strong)' },
+  { tag: [tags.punctuation, tags.bracket], color: 'var(--syntax-punctuation)' },
+  { tag: tags.invalid, color: 'var(--danger)', textDecoration: 'underline wavy' },
+]);
 
 export default function Editor({ path, content, focusToken, onChange, onFlush }: EditorProps) {
   const host = useRef<HTMLDivElement | null>(null);
@@ -65,6 +94,7 @@ export default function Editor({ path, content, focusToken, onChange, onFlush }:
         markdown(),
         EditorView.lineWrapping,
         theme,
+        syntaxHighlighting(highlightStyle),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
           const value = update.state.doc.toString();

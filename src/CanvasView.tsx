@@ -328,11 +328,11 @@ export default function CanvasView({ root, notes, onOpenNote, onStatus }: Canvas
               return (
                 <line
                   key={edge.id}
+                  className="canvas-edge"
                   x1={a.x}
                   y1={a.y}
                   x2={b.x}
                   y2={b.y}
-                  stroke="#879a87"
                   strokeWidth={2}
                   markerEnd="url(#arrow)"
                 />
@@ -340,7 +340,7 @@ export default function CanvasView({ root, notes, onOpenNote, onStatus }: Canvas
             })}
             <defs>
               <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-                <path d="M0,0 L8,4 L0,8 z" fill="#879a87" />
+                <path className="canvas-arrow" d="M0,0 L8,4 L0,8 z" />
               </marker>
             </defs>
           </svg>

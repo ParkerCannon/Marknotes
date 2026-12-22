@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
 import { api } from './api';
+import type { Theme } from './theme';
 import type { GraphData, GraphNode } from './types';
 
 interface GraphViewProps {
   root: string;
   focus: string | null;
+  theme: Theme;
   onOpenNote: (path: string) => void;
   onStatus: (status: string) => void;
 }
@@ -16,6 +18,41 @@ interface Point {
   vy: number;
 }
 
+interface GraphPalette {
+  background: string;
+  edge: string;
+  node: string;
+  nodeStrong: string;
+  nodeHover: string;
+  nodeRing: string;
+  label: string;
+}
+
+const FALLBACK_PALETTE: GraphPalette = {
+  background: '#f7f6f3',
+  edge: 'rgba(79, 111, 82, 0.25)',
+  node: '#879a87',
+  nodeStrong: '#4f6f52',
+  nodeHover: '#9c4a42',
+  nodeRing: '#ffffff',
+  label: '#262822',
+};
+
+function readPalette(canvas: HTMLCanvasElement | null): GraphPalette {
+  if (!canvas) return FALLBACK_PALETTE;
+  const styles = getComputedStyle(canvas);
+  const token = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
+  return {
+    background: token('--graph-bg', FALLBACK_PALETTE.background),
+    edge: token('--graph-edge', FALLBACK_PALETTE.edge),
+    node: token('--graph-node', FALLBACK_PALETTE.node),
+    nodeStrong: token('--graph-node-strong', FALLBACK_PALETTE.nodeStrong),
+    nodeHover: token('--graph-node-hover', FALLBACK_PALETTE.nodeHover),
+    nodeRing: token('--graph-node-ring', FALLBACK_PALETTE.nodeRing),
+    label: token('--graph-label', FALLBACK_PALETTE.label),
+  };
+}
+
 const EMPTY_GRAPH: GraphData = {
   nodes: [],
   edges: [],
@@ -24,7 +61,7 @@ const EMPTY_GRAPH: GraphData = {
   truncated: false,
 };
 
-export default function GraphView({ root, focus, onOpenNote, onStatus }: GraphViewProps) {
+export default function GraphView({ root, focus, theme, onOpenNote, onStatus }: GraphViewProps) {
   const [graph, setGraph] = useState<GraphData>(EMPTY_GRAPH);
   const [scope, setScope] = useState<'local' | 'all'>(focus ? 'local' : 'all');
   const [depth, setDepth] = useState(1);
@@ -35,6 +72,8 @@ export default function GraphView({ root, focus, onOpenNote, onStatus }: GraphVi
   const transform = useRef({ panX: 0, panY: 0, scale: 1 });
   const hovered = useRef<string | null>(null);
   const dragging = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const palette = useRef<GraphPalette>(FALLBACK_PALETTE);
+  const redraw = useRef<() => void>(() => {});
 
   useEffect(() => {
     let cancelled = false;
@@ -76,6 +115,7 @@ export default function GraphView({ root, focus, onOpenNote, onStatus }: GraphVi
     const nodes = graph.nodes;
     const edges = graph.edges;
     const points = positions.current;
+    palette.current = readPalette(canvas);
 
     points.clear();
     nodes.forEach((node, index) => {
@@ -108,15 +148,16 @@ export default function GraphView({ root, focus, onOpenNote, onStatus }: GraphVi
     };
 
     const draw = () => {
+      const colors = palette.current;
       context.clearRect(0, 0, width, height);
-      context.fillStyle = '#f7f6f3';
+      context.fillStyle = colors.background;
       context.fillRect(0, 0, width, height);
 
       const edgeByNode = new Map<string, number>();
       for (const node of nodes) edgeByNode.set(node.id, node.degree);
 
       context.lineWidth = 1;
-      context.strokeStyle = 'rgba(79, 111, 82, 0.25)';
+      context.strokeStyle = colors.edge;
       for (const edge of edges) {
         const from = points.get(edge.source);
         const to = points.get(edge.target);
@@ -137,14 +178,14 @@ export default function GraphView({ root, focus, onOpenNote, onStatus }: GraphVi
         const isHover = hovered.current === node.id;
         context.beginPath();
         context.arc(screen.x, screen.y, radius, 0, Math.PI * 2);
-        context.fillStyle = isHover ? '#9c4a42' : node.degree > 4 ? '#4f6f52' : '#879a87';
+        context.fillStyle = isHover ? colors.nodeHover : node.degree > 4 ? colors.nodeStrong : colors.node;
         context.fill();
-        context.strokeStyle = '#ffffff';
+        context.strokeStyle = colors.nodeRing;
         context.lineWidth = 2;
         context.stroke();
 
         if (isHover || transform.current.scale > 0.85) {
-          context.fillStyle = '#262822';
+          context.fillStyle = colors.label;
           context.font = `${Math.max(10, 11 * transform.current.scale)}px Inter, system-ui, sans-serif`;
           context.textAlign = 'center';
           context.fillText(node.title, screen.x, screen.y + radius + 14);
@@ -208,6 +249,7 @@ export default function GraphView({ root, focus, onOpenNote, onStatus }: GraphVi
       if (iteration < 180) frame = requestAnimationFrame(tick);
     };
 
+    redraw.current = draw;
     frame = requestAnimationFrame(tick);
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
@@ -215,8 +257,14 @@ export default function GraphView({ root, focus, onOpenNote, onStatus }: GraphVi
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      redraw.current = () => {};
     };
   }, [graph]);
+
+  useEffect(() => {
+    palette.current = readPalette(canvasRef.current);
+    redraw.current();
+  }, [theme]);
 
   const findNode = (event: PointerEvent<HTMLCanvasElement> | WheelEvent<HTMLCanvasElement>): GraphNode | null => {
     const canvas = canvasRef.current;
@@ -283,9 +331,14 @@ export default function GraphView({ root, focus, onOpenNote, onStatus }: GraphVi
           if (dragging.current) {
             transform.current.panX = dragging.current.panX + (event.clientX - dragging.current.x) / transform.current.scale;
             transform.current.panY = dragging.current.panY + (event.clientY - dragging.current.y) / transform.current.scale;
+            redraw.current();
             return;
           }
-          hovered.current = findNode(event)?.id ?? null;
+          const nextHover = findNode(event)?.id ?? null;
+          if (nextHover !== hovered.current) {
+            hovered.current = nextHover;
+            redraw.current();
+          }
         }}
         onPointerUp={() => {
           dragging.current = null;
@@ -294,6 +347,7 @@ export default function GraphView({ root, focus, onOpenNote, onStatus }: GraphVi
           event.preventDefault();
           const factor = event.deltaY > 0 ? 0.9 : 1.1;
           transform.current.scale = Math.min(2.5, Math.max(0.35, transform.current.scale * factor));
+          redraw.current();
         }}
       />
       {graph.nodes.length === 0 && !loading && (

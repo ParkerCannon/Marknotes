@@ -9,6 +9,7 @@ A local-first Markdown thinking space with notes, graph, and canvas views.
 - Plain `.md` files in a folder you own.
 - Notes, wikilink graph, and note-backed canvas cards.
 - Built-in MQL queries saved as ordinary Markdown notes.
+- Light and dark themes that follow the system until you pick one.
 - Designed for desktop and phone from the start.
 - No accounts, telemetry, or required cloud service.
 - Optional encrypted backups to a cloud-synced folder.
@@ -59,6 +60,8 @@ Dependency updates are also proposed weekly by Dependabot and verified by CI. Se
 A default vault is created at `Documents\Marknotes` on Windows. You can open any other folder from the app.
 
 Toggle **Preview** in the note toolbar to read a note with rendered Markdown. Wikilinks (`[[Note]]`, `[[Note#Heading|Alias]]`), Markdown links to notes, and note embeds (`![[Note]]`) are clickable and open the target note; callouts (`> [!note] Title`) render as styled blocks, and external links open in your default browser.
+
+Click the sun or moon button in the top bar to switch between light and dark mode. The choice is saved on this device; until you choose, Marknotes follows the system theme. The theme applies across notes, the editor, preview, graph, canvas, queries, backup, and assistant views.
 
 Open the **Backup** tab to choose an external folder and enable encrypted backups. A daily snapshot is created on startup; continuous mode also writes small encrypted batches after note changes. Keep the recovery key somewhere safe if you want to restore on another device.
 

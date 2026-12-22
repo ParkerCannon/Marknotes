@@ -9,9 +9,43 @@ import GraphView from './GraphView';
 import Preview from './Preview';
 import QueryView from './QueryView';
 import UpdateStatus from './UpdateStatus';
+import { applyTheme, preferredTheme, rememberTheme, storedTheme, type Theme } from './theme';
 import type { Note, NoteMeta, VaultInfo } from './types';
 
 const SAVE_DELAY_MS = 650;
+
+function SunIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.66 6.34l1.41-1.41" />
+    </svg>
+  );
+}
+
+function MoonIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5 8.5 8.5 0 1 0 20.5 14.5z" />
+    </svg>
+  );
+}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -40,6 +74,7 @@ export default function App() {
   const [view, setView] = useState<'notes' | 'graph' | 'canvas' | 'query' | 'backup' | 'assistant'>('notes');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [focusToken, setFocusToken] = useState(0);
+  const [theme, setTheme] = useState<Theme>(() => preferredTheme());
 
   const vaultRef = useRef<VaultInfo | null>(null);
   const activePathRef = useRef<string | null>(null);
@@ -188,6 +223,25 @@ export default function App() {
       for (const timer of Object.values(timers.current)) window.clearTimeout(timer);
     };
   }, []);
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (event: MediaQueryListEvent) => {
+      if (!storedTheme()) setTheme(event.matches ? 'dark' : 'light');
+    };
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    const next: Theme = theme === 'dark' ? 'light' : 'dark';
+    rememberTheme(next);
+    setTheme(next);
+  }, [theme]);
 
   const openFolder = useCallback(async () => {
     try {
@@ -347,6 +401,14 @@ export default function App() {
           </button>
         </div>
         <div className="top-actions">
+          <button
+            className="icon-button theme-toggle"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+          </button>
           <button className="button subtle" onClick={() => void openFolder()}>
             Open folder
           </button>
@@ -413,6 +475,7 @@ export default function App() {
             <GraphView
               root={vault.path}
               focus={activePath}
+              theme={theme}
               onOpenNote={(path) => void loadNote(path)}
               onStatus={setStatus}
             />
