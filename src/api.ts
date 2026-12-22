@@ -6,6 +6,8 @@ import type {
   BackupStatus,
   CanvasMeta,
   GraphData,
+  LocalAiProvider,
+  LocalAiStatus,
   Note,
   NoteMeta,
   QueryResult,
@@ -44,5 +46,14 @@ export const api = {
     invoke<BackupResult>('backup_now', { root, mode }),
   restoreBackup: (archive: string, target: string) =>
     invoke<string>('restore_backup', { archive, target }),
+  localAiStatus: () => invoke<LocalAiStatus>('local_ai_status'),
+  configureLocalAi: (
+    provider: LocalAiProvider,
+    endpoint: string,
+    model: string,
+    enabled: boolean,
+  ) => invoke<LocalAiStatus>('configure_local_ai', { provider, endpoint, model, enabled }),
+  localAiComplete: (prompt: string, context: string | null) =>
+    invoke<string>('local_ai_complete', { prompt, context }),
   deleteNote: (root: string, path: string) => invoke<void>('delete_note', { root, path }),
 };

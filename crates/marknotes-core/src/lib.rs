@@ -2,6 +2,7 @@ pub mod backup;
 pub mod error;
 pub mod frontmatter;
 pub mod links;
+pub mod local_ai;
 pub mod model;
 pub mod query;
 pub mod vault;

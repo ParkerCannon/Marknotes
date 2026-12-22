@@ -148,3 +148,18 @@ export interface BackupResult {
   message: string;
   pendingChanges: number;
 }
+
+export type LocalAiProvider = 'ollama' | 'llamaCpp';
+
+export interface LocalAiStatus {
+  supported: boolean;
+  reason: string | null;
+  runtimeAvailable: boolean;
+  models: string[];
+  ramGb: number;
+  cpuCores: number;
+  enabled: boolean;
+  provider: LocalAiProvider;
+  endpoint: string;
+  model: string;
+}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { api } from './api';
+import AssistantView from './AssistantView';
 import BackupView from './BackupView';
 import CanvasView from './CanvasView';
 import Editor from './Editor';
@@ -33,7 +34,7 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('Starting…');
   const [preview, setPreview] = useState(false);
-  const [view, setView] = useState<'notes' | 'graph' | 'canvas' | 'query' | 'backup'>('notes');
+  const [view, setView] = useState<'notes' | 'graph' | 'canvas' | 'query' | 'backup' | 'assistant'>('notes');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [focusToken, setFocusToken] = useState(0);
 
@@ -322,6 +323,14 @@ export default function App() {
           >
             Backup
           </button>
+          <button
+            role="tab"
+            aria-selected={view === 'assistant'}
+            className={view === 'assistant' ? 'is-active' : ''}
+            onClick={() => setView('assistant')}
+          >
+            Assistant
+          </button>
         </div>
         <div className="top-actions">
           <button className="button subtle" onClick={() => void openFolder()}>
@@ -406,6 +415,12 @@ export default function App() {
             />
           ) : view === 'backup' && vault ? (
             <BackupView root={vault.path} onStatus={setStatus} />
+          ) : view === 'assistant' ? (
+            <AssistantView
+              noteTitle={note?.meta.title ?? null}
+              noteContent={note?.content ?? null}
+              onStatus={setStatus}
+            />
           ) : note ? (
             <>
               <div className="note-header">

@@ -55,3 +55,13 @@ Backups are stored outside the vault in a folder chosen by the user. Settings li
 - Archives are a tar stream compressed with zstd and encrypted with age. They are opaque without the identity.
 - Restore requires an empty target folder, decrypts one archive, unpacks it, and applies any deletion manifest inside it. To reach the latest state, restore the most recent snapshot first, then replay later batches in filename order.
 - Dotfiles and the backup folder itself are excluded from archives.
+
+## Local assistant
+
+Local assistant settings are stored in app data at `Marknotes/local-ai.json`, not in the vault. The file is JSON with `enabled`, `provider` (`ollama` or `llamaCpp`), `endpoint`, and `model`. Defaults are disabled, provider `ollama`, endpoint `http://127.0.0.1:11434`, and an empty model.
+
+- Endpoints must be `http://localhost`, `http://127.0.0.1`, or `http://[::1]`, optionally with a port. Paths, query strings, fragments, credentials, HTTPS, and non-loopback hosts are rejected.
+- On Windows, `localhost` may resolve to IPv6; prefer `127.0.0.1` if a runtime only listens on IPv4.
+- Ollama is probed with `GET /api/tags` and completed with `POST /api/generate` (`stream: false`). llama.cpp server is probed with `GET /v1/models` and completed with `POST /v1/chat/completions` (`stream: false`).
+- The assisted features require at least 8 GB RAM and 4 CPU cores. When a note is attached as context, the prompt is framed as `Note context:` followed by the note body and a `Request:` section.
+- Responses are shown in the Assistant tab and are never written back into notes automatically.

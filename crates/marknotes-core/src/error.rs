@@ -34,6 +34,18 @@ pub enum CoreError {
 
     #[error("Decryption error: {0}")]
     Decrypt(#[from] age::DecryptError),
+
+    #[error("Local AI error: {0}")]
+    LocalAi(String),
+
+    #[error("Invalid local AI endpoint: {0}")]
+    Endpoint(String),
+
+    #[error(transparent)]
+    Http(#[from] reqwest::Error),
+
+    #[error(transparent)]
+    Url(#[from] url::ParseError),
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

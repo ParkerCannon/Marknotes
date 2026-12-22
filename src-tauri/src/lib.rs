@@ -1,6 +1,7 @@
 use marknotes_core::{
     backup::{self, BackupMode, BackupResult, BackupSettings, BackupStatus},
     links::GraphData,
+    local_ai::{self, LocalAiProvider, LocalAiStatus},
     model::{CanvasMeta, Note, NoteMeta, VaultInfo},
     query::{self, QueryResult, SavedQuery},
     vault::{self, Vault},
@@ -12,6 +13,14 @@ fn parse_backup_mode(mode: &str) -> Result<BackupMode, String> {
         "daily" => Ok(BackupMode::Daily),
         "continuous" => Ok(BackupMode::Continuous),
         other => Err(format!("Unknown backup mode: {other}")),
+    }
+}
+
+fn parse_local_ai_provider(provider: &str) -> Result<LocalAiProvider, String> {
+    match provider {
+        "ollama" => Ok(LocalAiProvider::Ollama),
+        "llamaCpp" => Ok(LocalAiProvider::LlamaCpp),
+        other => Err(format!("Unknown local AI provider: {other}")),
     }
 }
 
@@ -170,6 +179,28 @@ fn restore_backup(archive: String, target: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn local_ai_status() -> Result<LocalAiStatus, String> {
+    local_ai::status().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn configure_local_ai(
+    provider: String,
+    endpoint: String,
+    model: String,
+    enabled: bool,
+) -> Result<LocalAiStatus, String> {
+    let provider = parse_local_ai_provider(&provider)?;
+    local_ai::configure(provider, endpoint, model, enabled).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn local_ai_complete(prompt: String, context: Option<String>) -> Result<String, String> {
+    local_ai::complete(&prompt, context.as_deref().unwrap_or(""))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn delete_note(root: String, path: String) -> Result<(), String> {
     Vault::open(root)
         .and_then(|vault| vault.delete_note(&path))
@@ -200,6 +231,9 @@ pub fn run() {
             backup_status,
             backup_now,
             restore_backup,
+            local_ai_status,
+            configure_local_ai,
+            local_ai_complete,
             delete_note
         ])
         .run(tauri::generate_context!())
