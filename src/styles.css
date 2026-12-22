@@ -350,9 +350,11 @@ button {
 
 .preview h1,
 .preview h2,
-.preview h3 {
+.preview h3,
+.preview h4 {
   letter-spacing: -0.025em;
   line-height: 1.25;
+  scroll-margin-top: 16px;
 }
 
 .preview h1 {
@@ -393,6 +395,149 @@ button {
 
 .preview a {
   color: var(--accent);
+}
+
+.preview .wikilink {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(79, 111, 82, 0.35);
+  cursor: pointer;
+}
+
+.preview .wikilink:hover {
+  border-bottom-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.preview .wikilink.is-missing {
+  color: var(--muted);
+  border-bottom: 1px dashed var(--border);
+  cursor: default;
+}
+
+.preview .wikilink.is-missing:hover {
+  background: transparent;
+  border-bottom-color: var(--muted);
+}
+
+.preview .callout {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.preview .callout > :last-child {
+  margin-bottom: 0;
+}
+
+.preview .callout-title {
+  margin-bottom: 4px;
+  color: var(--accent);
+  font-size: 0.92em;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.preview .callout-tip,
+.preview .callout-success,
+.preview .callout-check {
+  border-left-color: #3f7a57;
+}
+
+.preview .callout-tip .callout-title,
+.preview .callout-success .callout-title,
+.preview .callout-check .callout-title {
+  color: #3f7a57;
+}
+
+.preview .callout-warning,
+.preview .callout-caution {
+  border-left-color: #b27a2b;
+}
+
+.preview .callout-warning .callout-title,
+.preview .callout-caution .callout-title {
+  color: #8a5b16;
+}
+
+.preview .callout-danger,
+.preview .callout-error,
+.preview .callout-failure,
+.preview .callout-bug {
+  border-left-color: var(--danger);
+}
+
+.preview .callout-danger .callout-title,
+.preview .callout-error .callout-title,
+.preview .callout-failure .callout-title,
+.preview .callout-bug .callout-title {
+  color: var(--danger);
+}
+
+.preview .callout-question,
+.preview .callout-example {
+  border-left-color: #6b6aa8;
+}
+
+.preview .callout-question .callout-title,
+.preview .callout-example .callout-title {
+  color: #5b5a96;
+}
+
+.preview .note-embed {
+  margin: 16px 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.preview .note-embed-head {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-soft);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.preview .note-embed-head .note-embed-link {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.preview .note-embed-head .note-embed-link:hover {
+  color: var(--accent);
+}
+
+.preview .note-embed-body {
+  padding: 2px 16px 12px;
+}
+
+.preview .note-embed-body > :first-child {
+  margin-top: 10px;
+}
+
+.preview .note-embed-body h1 {
+  font-size: 1.3em;
+}
+
+.preview .note-embed-body h2 {
+  margin-top: 1.1em;
+  font-size: 1.18em;
+}
+
+.preview .note-embed-body h3 {
+  font-size: 1.05em;
+}
+
+.preview .note-embed-placeholder {
+  padding: 12px 14px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .preview table {

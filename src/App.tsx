@@ -31,7 +31,9 @@ function formatModified(value: string): string {
 export default function App() {
   const [vault, setVault] = useState<VaultInfo | null>(null);
   const [notes, setNotes] = useState<NoteMeta[]>([]);
+  const [allNotes, setAllNotes] = useState<NoteMeta[]>([]);
   const [note, setNote] = useState<Note | null>(null);
+  const [pendingHeading, setPendingHeading] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('Starting…');
   const [preview, setPreview] = useState(false);
@@ -68,6 +70,7 @@ export default function App() {
       setStatus('Saving…');
       const meta = await api.writeNote(root, path, content);
       setNotes((current) => current.map((item) => (item.path === path ? meta : item)));
+      setAllNotes((current) => current.map((item) => (item.path === path ? meta : item)));
       if (activePathRef.current === path) {
         setNote((current) => (current ? { ...current, meta, content } : current));
       }
@@ -109,19 +112,22 @@ export default function App() {
   }, [flush]);
 
   const refreshNotes = useCallback(async (root: string, search = '') => {
-    const items = await api.listNotes(root, search);
+    const all = await api.listNotes(root, '');
+    setAllNotes(all);
+    const items = search ? await api.listNotes(root, search) : all;
     setNotes(items);
-    setVault((current) => (current ? { ...current, noteCount: items.length } : current));
+    setVault((current) => (current ? { ...current, noteCount: all.length } : current));
     return items;
   }, []);
 
-  const loadNote = useCallback(async (path: string, root?: string) => {
+  const loadNote = useCallback(async (path: string, root?: string, heading?: string | null) => {
     const vaultPath = root ?? vaultRef.current?.path;
     if (!vaultPath) return;
     try {
       const loaded = await api.readNote(vaultPath, path);
       activePathRef.current = path;
       setNote(loaded);
+      setPendingHeading(heading ?? null);
       setView('notes');
       setSidebarOpen(false);
       setStatus('Ready');
@@ -165,10 +171,17 @@ export default function App() {
     const root = vaultRef.current?.path;
     if (!root) return;
     const timer = window.setTimeout(() => {
-      void refreshNotes(root, query).catch((error) => setStatus(`Search failed: ${message(error)}`));
+      const request = query
+        ? api.listNotes(root, query).then((items) => setNotes(items))
+        : api.listNotes(root, '').then((items) => {
+            setNotes(items);
+            setAllNotes(items);
+            setVault((current) => (current ? { ...current, noteCount: items.length } : current));
+          });
+      void request.catch((error) => setStatus(`Search failed: ${message(error)}`));
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [query, refreshNotes]);
+  }, [query]);
 
   useEffect(() => {
     return () => {
@@ -361,7 +374,9 @@ export default function App() {
           </div>
           <div className="note-list">
             {notes.length === 0 ? (
-              <p className="empty-list">No notes yet. Create one to get started.</p>
+              <p className="empty-list">
+                {query ? 'No notes match your search.' : 'No notes yet. Create one to get started.'}
+              </p>
             ) : (
               notes.map((item) => (
                 <button
@@ -446,7 +461,15 @@ export default function App() {
                 </div>
               )}
               {preview ? (
-                <Preview content={note.content} />
+                <Preview
+                  root={vault?.path ?? null}
+                  path={note.meta.path}
+                  content={note.content}
+                  notes={allNotes}
+                  heading={pendingHeading}
+                  onOpenNote={(path, heading) => void loadNote(path, undefined, heading)}
+                  onStatus={setStatus}
+                />
               ) : (
                 <Editor
                   key={note.meta.path}
@@ -475,7 +498,7 @@ export default function App() {
         <span className="status-message">{status}</span>
         <div className="statusbar-right">
           <UpdateStatus />
-          <span className="status-count">{notes.length} {notes.length === 1 ? 'note' : 'notes'}</span>
+          <span className="status-count">{allNotes.length} {allNotes.length === 1 ? 'note' : 'notes'}</span>
         </div>
       </footer>
 

@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Core app capability with native folder picking.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:default", "updater:default", "process:allow-restart"]
+  "permissions": ["core:default", "dialog:default", "opener:default", "updater:default", "process:allow-restart"]
 }

@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Core app capability with native folder picking.","local":true,"windows":["main"],"permissions":["core:default","dialog:default","updater:default","process:allow-restart"]}}
+{"default":{"identifier":"default","description":"Core app capability with native folder picking.","local":true,"windows":["main"],"permissions":["core:default","dialog:default","opener:default","updater:default","process:allow-restart"]}}
