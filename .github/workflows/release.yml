@@ -41,3 +41,8 @@ jobs:
           prerelease: false
           uploadUpdaterJson: true
           generateReleaseNotes: true
+
+      - name: Use direct download URLs in the updater manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/rewrite-updater-manifest.mjs

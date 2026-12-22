@@ -37,6 +37,8 @@ Add the private key to GitHub as a repository secret before publishing a release
 
 The `.github/workflows/release.yml` workflow runs on tags matching `v*`. It builds the Windows NSIS installer on `windows-latest`, signs the updater artifact, creates the GitHub Release, and uploads `latest.json` so installed apps can find it.
 
+`tauri-action` initially writes GitHub REST API asset URLs (`https://api.github.com/.../releases/assets/<id>`) into `latest.json`. The workflow then runs `scripts/rewrite-updater-manifest.mjs` to replace those with direct download URLs (`https://github.com/ParkerCannon/Marknotes/releases/download/<tag>/<asset>`). Direct URLs avoid GitHub's unauthenticated API rate limit (60 requests per hour per IP) and stream straight from the release CDN. GitHub's download CDN can briefly serve the previous `latest.json` after the rewrite; both versions are valid manifests for the same signed installer.
+
 Release steps:
 
 1. Update the version in all three places:
