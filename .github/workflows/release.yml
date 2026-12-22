@@ -39,5 +39,5 @@ jobs:
           releaseBody: 'See the assets below to install or update Marknotes.'
           releaseDraft: false
           prerelease: false
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
           generateReleaseNotes: true
