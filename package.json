@@ -10,7 +10,9 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "check": "npm.cmd run build && cargo check --workspace"
+    "check": "npm.cmd run build && cargo check --workspace",
+    "sync": "node scripts/sync-dev.mjs",
+    "sync:update": "node scripts/sync-dev.mjs --update --check"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "^6.5.3",
@@ -18,6 +20,8 @@
     "@codemirror/view": "^6.44.3",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "codemirror": "^6.0.2",
     "dompurify": "^3.2.7",
     "marked": "^18.4.2",

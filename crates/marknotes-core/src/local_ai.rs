@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Once,
     time::Duration,
 };
 use sysinfo::System;
@@ -249,7 +250,18 @@ fn normalize_endpoint(raw: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
+fn ensure_rustls_provider() {
+    static PROVIDER: Once = Once::new();
+    PROVIDER.call_once(|| {
+        // reqwest's workspace feature set enables rustls without a provider; the
+        // updater installs ring in the app, and core tests/CLI paths need the same.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 fn http_client(timeout_seconds: u64) -> Result<Client> {
+    ensure_rustls_provider();
     Ok(Client::builder()
         .timeout(Duration::from_secs(timeout_seconds))
         .build()?)

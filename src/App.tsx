@@ -8,6 +8,7 @@ import Editor from './Editor';
 import GraphView from './GraphView';
 import Preview from './Preview';
 import QueryView from './QueryView';
+import UpdateStatus from './UpdateStatus';
 import type { Note, NoteMeta, VaultInfo } from './types';
 
 const SAVE_DELAY_MS = 650;
@@ -471,8 +472,11 @@ export default function App() {
       </div>
 
       <footer className="statusbar">
-        <span>{status}</span>
-        <span>{notes.length} {notes.length === 1 ? 'note' : 'notes'}</span>
+        <span className="status-message">{status}</span>
+        <div className="statusbar-right">
+          <UpdateStatus />
+          <span className="status-count">{notes.length} {notes.length === 1 ? 'note' : 'notes'}</span>
+        </div>
       </footer>
 
       <button className="fab mobile-only" onClick={() => void newNote()} aria-label="Quick capture">

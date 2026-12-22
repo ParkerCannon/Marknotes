@@ -456,6 +456,57 @@ button {
   background: var(--surface);
 }
 
+.status-message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+.update-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.update-link:hover {
+  color: var(--text);
+}
+
+.update-link.is-error {
+  color: var(--danger);
+}
+
+.update-muted {
+  color: var(--muted);
+}
+
+.update-pill {
+  padding: 2px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.update-pill:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+
 .segmented {
   display: inline-flex;
   align-items: center;
@@ -1553,5 +1604,9 @@ button {
 
   .statusbar {
     padding: 0 12px;
+  }
+
+  .status-count {
+    display: none;
   }
 }

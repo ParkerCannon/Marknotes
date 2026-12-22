@@ -15,7 +15,9 @@ Design constraints:
 - No plugin system in v1; structured views are built in.
 - Extensions to Markdown are documented and degrade gracefully.
 
-Current milestone: M5 — plain notes, graph, canvas, queries, encrypted folder backups, and an optional local assistant on desktop.
+Current milestone: M6 — plain notes, graph, canvas, queries, encrypted folder backups, an optional local assistant, and signed GitHub Releases updates on desktop.
+
+The Tauri updater and process plugins live in `src-tauri`; the status bar update control is `src/UpdateStatus.tsx`. Release builds are produced by `.github/workflows/release.yml` using `tauri-action` with a signing key supplied through GitHub secrets, and `latest.json` is published as a release asset so installed apps can check `releases/latest/download/latest.json`. See `docs/UPDATES.md`.
 
 Backup settings and the age identity live in app data, not in the vault. Backup archives are written to a user-chosen folder outside the vault; the folder can be synced by an unrelated cloud client, but Marknotes never requires that client.
 
