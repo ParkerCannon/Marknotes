@@ -84,4 +84,4 @@ if (runChecks) {
   run(cargo, ['test', '--workspace']);
 }
 
-console.log('\nMarknotes is in sync. Start it with: npm run tauri:dev');
+console.log('\nMarknotes is in sync. Start it with: npm start');

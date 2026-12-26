@@ -11,11 +11,21 @@ The updater is configured in `src-tauri/tauri.conf.json` and uses the Tauri upda
 
 - Manifest URL: `https://github.com/ParkerCannon/Marknotes/releases/latest/download/latest.json`
 - Public signing key: stored in `tauri.conf.json` under `plugins.updater.pubkey`
-- Update check: automatic shortly after launch in release builds, and manual by clicking the version in the status bar
+- Update check: automatic shortly after launch in release builds, and manual from the top-bar update button
 - Install flow: `download → verify signature → install → restart`
 - Production bundles set `bundle.createUpdaterArtifacts: true`, which produces the NSIS updater archive, its `.sig` file, and `latest.json` when built by the release workflow.
 
-If no release exists yet, or the device is offline, the automatic check fails silently. Clicking the version in the status bar runs a manual check and shows a short error if the check fails.
+The top-bar button is the single update control:
+
+- Idle: an icon button that checks for updates when clicked.
+- Checking / downloading / installing: a disabled progress button with a spinner and download percentage when available.
+- Update available: an accent **Update to vX** button; clicking it downloads, installs, and restarts Marknotes.
+- Up to date: a check icon that runs another manual check.
+- Error: an alert icon that retries the failed check or install, with the error available in the tooltip and status bar.
+
+The status bar mirrors the same state as text (version, checking, available, progress, up to date, or error) and is not clickable, so checks and installs never run twice. On narrow screens the top-bar button collapses to a compact label or icon while keeping its accessible label.
+
+If no release exists yet, or the device is offline, the automatic check fails silently. A manual check shows an error state and lets you retry.
 
 ### Signing key
 
@@ -62,9 +72,33 @@ Release steps:
    git tag v0.2.0
    git push origin main --tags
    ```
-5. Watch the **Release** workflow finish. Once published, open an older installed app and click the version in the status bar (or wait for the startup check).
+5. Watch the **Release** workflow finish. Once published, open an older installed app and click the top-bar update button (or wait for the startup check).
 
 The release is published immediately (not as a draft) so the `releases/latest/download/latest.json` URL resolves as soon as the workflow completes.
+
+## Local launcher
+
+`scripts/launch.mjs` (run with `npm start`, `start.cmd`, or `./start.sh`) is the recommended way to launch Marknotes during development. It:
+
+1. Checks Node.js 20+, npm, Cargo, and rustc.
+2. Installs JavaScript dependencies when `node_modules` is missing or stale against `package.json` / `package-lock.json`.
+3. Checks port 1420. With `--restart`, it stops a stale listener only when it is a Node-based Vite/Tauri dev server; otherwise it reports the process and exits.
+4. Runs `tauri dev`, `tauri build` (`--build`), or `tauri android dev` (`--android`).
+
+Useful commands:
+
+```bash
+npm start -- --restart
+npm start -- --build
+npm start -- --doctor
+npm run launch:doctor -- --android
+npm start -- --android --open
+npm start -- --android --host 192.168.1.20 --device emulator-5554
+```
+
+`--doctor` is read-only. Android diagnostics are informational by default and become required when combined with `--android`. Android launching checks JDK 17+ (`JAVA_HOME`), the Android SDK (`ANDROID_HOME` or `ANDROID_SDK_ROOT`), the NDK (`NDK_HOME`, `ANDROID_NDK_HOME`, or the newest SDK NDK), `adb`, the four Rust Android targets, and a connected device/emulator (unless `--open` is used). If `src-tauri/gen/android` is absent, the launcher runs `tauri android init --ci` before starting `tauri android dev`.
+
+The launcher uses `npm run dev` and `npm run build` in `tauri.conf.json` and invokes the local Tauri CLI entrypoint directly, so the same commands work on Windows and Unix-like systems. `vite.config.ts` honors `TAURI_DEV_HOST` so `--host` exposes the dev server and HMR websocket to physical Android devices.
 
 ## Development sync
 
@@ -103,4 +137,4 @@ npm run sync -- --allow-dirty
 
 ## Android note
 
-The Tauri updater plugin currently targets desktop installers. Android updates will need Play Store/obtainium-style distribution or a separate APK update flow once Android packaging is added.
+The Tauri updater plugin currently targets desktop installers. Android updates will need Play Store/obtainium-style distribution or a separate APK update flow once Android release packaging is added. `npm start -- --android` currently targets development launches; `--build --android` is intentionally rejected by the launcher, so use Tauri directly for experimental Android release builds.

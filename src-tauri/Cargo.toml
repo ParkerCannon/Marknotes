@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+name = "marknotes_desktop"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [dependencies]
 marknotes-core = { path = "../crates/marknotes-core" }
 serde_json = "1"

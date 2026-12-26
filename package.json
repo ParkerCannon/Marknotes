@@ -4,13 +4,17 @@
   "version": "0.1.1",
   "type": "module",
   "scripts": {
+    "start": "node scripts/launch.mjs",
+    "launch": "node scripts/launch.mjs",
+    "launch:doctor": "node scripts/launch.mjs --doctor",
+    "launch:build": "node scripts/launch.mjs --build",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "check": "npm.cmd run build && cargo check --workspace",
+    "check": "npm run build && cargo check --workspace",
     "sync": "node scripts/sync-dev.mjs",
     "sync:update": "node scripts/sync-dev.mjs --update --check"
   },
@@ -33,6 +37,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

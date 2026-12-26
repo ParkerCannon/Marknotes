@@ -2,7 +2,7 @@
 
 A local-first Markdown thinking space with notes, graph, and canvas views.
 
-> Status: early development. The Windows app includes plain notes, a link graph, JSON Canvas boards, MQL queries, encrypted folder backups, an optional local assistant, and signed GitHub Releases updates. Android is planned.
+> Status: early development. The app includes plain notes, a link graph, JSON Canvas boards, MQL queries, encrypted folder backups, an optional local assistant, and signed GitHub Releases updates. Android development launching is available; Android release packaging is still in progress.
 
 ## Why Marknotes
 
@@ -23,19 +23,46 @@ Prerequisites:
 - Node.js 20+
 - Rust 1.92+
 - Tauri 2 prerequisites for your platform (<https://v2.tauri.app/start/prerequisites/>)
+- For Android: JDK 17+ with `JAVA_HOME`, Android SDK with `ANDROID_HOME` (or `ANDROID_SDK_ROOT`), an NDK with `NDK_HOME`, `adb`, and the Rust Android targets below
 
-Run the desktop app:
+### Launch
 
-```bash
-npm install
-npm run tauri:dev
-```
-
-Build:
+The recommended way to start Marknotes is the cross-platform launcher:
 
 ```bash
-npm run tauri:build
+npm start
 ```
+
+On Windows you can also run `start.cmd`; on macOS and Linux, `./start.sh`. The launcher checks Node, npm, Cargo, and rustc, installs JavaScript dependencies when `node_modules` is missing or stale, checks port 1420, and then starts `tauri dev`.
+
+```bash
+npm start -- --restart       # stop a stale Vite/Tauri listener on port 1420, then launch
+npm start -- --build         # production build
+npm start -- --doctor        # read-only desktop environment check
+npm run launch:doctor -- --android   # make Android checks required
+```
+
+If port 1420 is occupied, the launcher shows the listening process and stops without `--restart`. With `--restart`, it only terminates that listener when it looks like a Node-based Vite/Tauri dev server; unrelated processes are left running and reported.
+
+The underlying commands (`npm run tauri:dev`, `npm run tauri:build`) still work if you prefer to run Tauri directly.
+
+### Android
+
+```bash
+npm start -- --android
+npm start -- --android --open
+npm start -- --android --host 192.168.1.20 --device emulator-5554
+```
+
+Android mode checks the JDK, SDK, NDK, `adb`, Rust Android targets, and a connected device or emulator. `--open` opens Android Studio instead of running on a device and waives the device check. On the first launch the launcher initializes `src-tauri/gen/android` with `tauri android init --ci` if it does not exist. All other arguments after `--android` (such as `--open`, `--host`, `--device`, `--release`, and `--no-watch`) are forwarded to `tauri android dev`.
+
+Install the required Rust targets once:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+```
+
+### Checks and sync
 
 Check both UI and Rust:
 
@@ -67,7 +94,7 @@ Open the **Backup** tab to choose an external folder and enable encrypted backup
 
 Open the **Assistant** tab to use an optional local model. Marknotes does not bundle or download models: install Ollama or a llama.cpp server separately and select one of its models. The assistant stays unavailable on devices with less than 8 GB RAM or fewer than 4 CPU cores, accepts only loopback endpoints (`http://localhost`, `http://127.0.0.1`, or `http://[::1]`), and never sends note text to a remote host. Settings are stored in `Marknotes/local-ai.json` under the OS app-data directory.
 
-Installed copies of Marknotes check GitHub Releases for a newer signed version shortly after launch. Click the version in the status bar to check manually and install an available update. Releases can be inspected at <https://github.com/ParkerCannon/Marknotes/releases>.
+Installed copies of Marknotes check GitHub Releases for a newer signed version shortly after launch. The top-bar update button shows the current state: click the icon to check for updates, or click **Update to vX** when a newer release is available. Progress and the current version are shown in the status bar; the update installs and restarts Marknotes. Releases can be inspected at <https://github.com/ParkerCannon/Marknotes/releases>.
 
 ## License
 

@@ -8,7 +8,9 @@ import Editor from './Editor';
 import GraphView from './GraphView';
 import Preview from './Preview';
 import QueryView from './QueryView';
+import UpdateButton from './UpdateButton';
 import UpdateStatus from './UpdateStatus';
+import { useUpdater } from './useUpdater';
 import { applyTheme, preferredTheme, rememberTheme, storedTheme, type Theme } from './theme';
 import type { Note, NoteMeta, VaultInfo } from './types';
 
@@ -75,6 +77,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [focusToken, setFocusToken] = useState(0);
   const [theme, setTheme] = useState<Theme>(() => preferredTheme());
+  const updater = useUpdater();
 
   const vaultRef = useRef<VaultInfo | null>(null);
   const activePathRef = useRef<string | null>(null);
@@ -401,6 +404,13 @@ export default function App() {
           </button>
         </div>
         <div className="top-actions">
+          <UpdateButton
+            version={updater.version}
+            phase={updater.phase}
+            onCheck={updater.checkNow}
+            onInstall={updater.install}
+            onRetry={updater.retry}
+          />
           <button
             className="icon-button theme-toggle"
             onClick={toggleTheme}
@@ -560,7 +570,7 @@ export default function App() {
       <footer className="statusbar">
         <span className="status-message">{status}</span>
         <div className="statusbar-right">
-          <UpdateStatus />
+          <UpdateStatus version={updater.version} phase={updater.phase} />
           <span className="status-count">{allNotes.length} {allNotes.length === 1 ? 'note' : 'notes'}</span>
         </div>
       </footer>
