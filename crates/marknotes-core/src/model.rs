@@ -28,6 +28,14 @@ pub struct Note {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct FolderMeta {
+    pub path: String,
+    pub name: String,
+    pub parent: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CanvasMeta {
     pub path: String,
     pub name: String,

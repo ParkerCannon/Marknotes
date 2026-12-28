@@ -2,7 +2,7 @@ use marknotes_core::{
     backup::{self, BackupMode, BackupResult, BackupSettings, BackupStatus},
     links::GraphData,
     local_ai::{self, LocalAiProvider, LocalAiStatus},
-    model::{CanvasMeta, Note, NoteMeta, VaultInfo},
+    model::{CanvasMeta, FolderMeta, Note, NoteMeta, VaultInfo},
     query::{self, QueryResult, SavedQuery},
     vault::{self, Vault},
 };
@@ -41,6 +41,7 @@ fn ensure_default_vault() -> Result<VaultInfo, String> {
 
 #[tauri::command]
 fn open_vault(path: String) -> Result<VaultInfo, String> {
+    let path = vault::normalize_vault_path(&path).map_err(|error| error.to_string())?;
     Vault::open(path)
         .and_then(|vault| vault.info())
         .map_err(|error| error.to_string())
@@ -50,6 +51,13 @@ fn open_vault(path: String) -> Result<VaultInfo, String> {
 fn list_notes(root: String, query: Option<String>) -> Result<Vec<NoteMeta>, String> {
     Vault::open(root)
         .and_then(|vault| vault.list_notes(query.as_deref()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_folders(root: String) -> Result<Vec<FolderMeta>, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.list_folders())
         .map_err(|error| error.to_string())
 }
 
@@ -218,6 +226,7 @@ pub fn run() {
             ensure_default_vault,
             open_vault,
             list_notes,
+            list_folders,
             read_note,
             write_note,
             create_note,

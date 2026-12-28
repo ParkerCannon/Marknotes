@@ -8,7 +8,7 @@ pub mod query;
 pub mod vault;
 
 pub use error::{CoreError, Result};
-pub use model::{CanvasMeta, Note, NoteMeta, VaultInfo};
+pub use model::{CanvasMeta, FolderMeta, Note, NoteMeta, VaultInfo};
 pub use vault::Vault;
 
 pub(crate) fn hex_lower(bytes: &[u8]) -> String {

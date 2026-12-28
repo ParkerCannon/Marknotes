@@ -2,6 +2,13 @@
 
 A Marknotes vault is a folder of plain files. The Markdown file is the source of truth; indexes, caches, and backup metadata are derived and can be rebuilt.
 
+## Vault folders
+
+- Every non-hidden folder in the vault is listed, including empty folders and folders nested at any depth, and is shown in the sidebar as a collapsible folder.
+- Hidden dot-folders (names starting with `.`, such as `.obsidian`, `.git`, and `.trash`) and `Marknotes Backups` are skipped for both notes and folders.
+- Folder and note paths are vault-relative and use `/` separators.
+- The `open_vault` command accepts normal folder paths as well as Windows Explorer `search-ms:` links; its `crumb=location:` value is percent-decoded and normalized to the underlying folder path (for example, `C:\Obsidian Vault`).
+
 ## Notes
 
 - Notes are UTF-8 `.md` files.

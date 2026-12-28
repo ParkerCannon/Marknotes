@@ -5,6 +5,7 @@ import type {
   BackupSettings,
   BackupStatus,
   CanvasMeta,
+  FolderMeta,
   GraphData,
   LocalAiProvider,
   LocalAiStatus,
@@ -20,6 +21,7 @@ export const api = {
   openVault: (path: string) => invoke<VaultInfo>('open_vault', { path }),
   listNotes: (root: string, query?: string) =>
     invoke<NoteMeta[]>('list_notes', { root, query: query ?? null }),
+  listFolders: (root: string) => invoke<FolderMeta[]>('list_folders', { root }),
   readNote: (root: string, path: string) => invoke<Note>('read_note', { root, path }),
   writeNote: (root: string, path: string, content: string) =>
     invoke<NoteMeta>('write_note', { root, path, content }),

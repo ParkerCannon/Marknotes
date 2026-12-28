@@ -7,6 +7,7 @@ A local-first Markdown thinking space with notes, graph, and canvas views.
 ## Why Marknotes
 
 - Plain `.md` files in a folder you own.
+- Collapsible sidebar folder tree, including empty and nested folders.
 - Notes, wikilink graph, and note-backed canvas cards.
 - Built-in MQL queries saved as ordinary Markdown notes.
 - Light and dark themes that follow the system until you pick one.
@@ -84,7 +85,7 @@ npm run sync:update
 
 Dependency updates are also proposed weekly by Dependabot and verified by CI. See [docs/UPDATES.md](./docs/UPDATES.md) for the release, signing, and sync details.
 
-A default vault is created at `Documents\Marknotes` on Windows. You can open any other folder from the app.
+A default vault is created at `Documents\Marknotes` on Windows. You can open any other folder from the app. The sidebar shows every folder in the vault as a collapsible tree, including empty and nested folders; note counts include notes in subfolders, and folders start expanded. Use the refresh button next to search to pick up folders added outside Marknotes. Hidden dot-folders (such as `.obsidian` and `.git`) and `Marknotes Backups` are skipped. Typing in search shows flat matching notes instead of the tree, and clearing search restores the tree with the active note's folders expanded.
 
 Toggle **Preview** in the note toolbar to read a note with rendered Markdown. Wikilinks (`[[Note]]`, `[[Note#Heading|Alias]]`), Markdown links to notes, and note embeds (`![[Note]]`) are clickable and open the target note; callouts (`> [!note] Title`) render as styled blocks, and external links open in your default browser.
 

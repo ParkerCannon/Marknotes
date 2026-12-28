@@ -18,6 +18,12 @@ export interface Note {
   content: string;
 }
 
+export interface FolderMeta {
+  path: string;
+  name: string;
+  parent: string | null;
+}
+
 export interface GraphNode {
   id: string;
   path: string;

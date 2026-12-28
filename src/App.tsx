@@ -5,6 +5,7 @@ import AssistantView from './AssistantView';
 import BackupView from './BackupView';
 import CanvasView from './CanvasView';
 import Editor from './Editor';
+import FolderTree from './FolderTree';
 import GraphView from './GraphView';
 import Preview from './Preview';
 import QueryView from './QueryView';
@@ -12,7 +13,7 @@ import UpdateButton from './UpdateButton';
 import UpdateStatus from './UpdateStatus';
 import { useUpdater } from './useUpdater';
 import { applyTheme, preferredTheme, rememberTheme, storedTheme, type Theme } from './theme';
-import type { Note, NoteMeta, VaultInfo } from './types';
+import type { FolderMeta, Note, NoteMeta, VaultInfo } from './types';
 
 const SAVE_DELAY_MS = 650;
 
@@ -49,6 +50,25 @@ function MoonIcon() {
   );
 }
 
+function RefreshIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" />
+      <path d="M4 4v4h4" />
+      <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" />
+      <path d="M20 20v-4h-4" />
+    </svg>
+  );
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -68,6 +88,9 @@ export default function App() {
   const [vault, setVault] = useState<VaultInfo | null>(null);
   const [notes, setNotes] = useState<NoteMeta[]>([]);
   const [allNotes, setAllNotes] = useState<NoteMeta[]>([]);
+  const [folders, setFolders] = useState<FolderMeta[]>([]);
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
+  const [refreshing, setRefreshing] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
   const [pendingHeading, setPendingHeading] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -150,10 +173,16 @@ export default function App() {
   }, [flush]);
 
   const refreshNotes = useCallback(async (root: string, search = '') => {
-    const all = await api.listNotes(root, '');
+    const needle = search.trim();
+    const [all, filtered, folderList] = await Promise.all([
+      api.listNotes(root, ''),
+      needle ? api.listNotes(root, needle) : Promise.resolve(null),
+      api.listFolders(root),
+    ]);
+    const items = filtered ?? all;
     setAllNotes(all);
-    const items = search ? await api.listNotes(root, search) : all;
     setNotes(items);
+    setFolders(folderList);
     setVault((current) => (current ? { ...current, noteCount: all.length } : current));
     return items;
   }, []);
@@ -181,6 +210,10 @@ export default function App() {
       setQuery('');
       setNote(null);
       activePathRef.current = null;
+      setFolders([]);
+      setAllNotes([]);
+      setNotes([]);
+      setCollapsedFolders(new Set());
       const items = await refreshNotes(info.path, '');
       setVault({ ...info, noteCount: items.length });
       if (items[0]) await loadNote(items[0].path, info.path);
@@ -209,17 +242,63 @@ export default function App() {
     const root = vaultRef.current?.path;
     if (!root) return;
     const timer = window.setTimeout(() => {
-      const request = query
-        ? api.listNotes(root, query).then((items) => setNotes(items))
-        : api.listNotes(root, '').then((items) => {
+      const search = query.trim();
+      const request = search
+        ? api.listNotes(root, search).then((items) => setNotes(items))
+        : Promise.all([api.listNotes(root, ''), api.listFolders(root)]).then(([items, folderList]) => {
             setNotes(items);
             setAllNotes(items);
+            setFolders(folderList);
             setVault((current) => (current ? { ...current, noteCount: items.length } : current));
           });
       void request.catch((error) => setStatus(`Search failed: ${message(error)}`));
     }, 150);
     return () => window.clearTimeout(timer);
   }, [query]);
+
+  useEffect(() => {
+    const path = note?.meta.path;
+    if (!path) return;
+    const parts = path.split('/');
+    parts.pop();
+    if (parts.length === 0) return;
+
+    setCollapsedFolders((current) => {
+      let next: Set<string> | null = null;
+      let prefix = '';
+      for (const part of parts) {
+        prefix = prefix ? `${prefix}/${part}` : part;
+        if (current.has(prefix)) {
+          if (!next) next = new Set(current);
+          next.delete(prefix);
+        }
+      }
+      return next ?? current;
+    });
+  }, [note?.meta.path]);
+
+  const toggleFolder = useCallback((path: string) => {
+    setCollapsedFolders((current) => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+
+  const refreshVault = useCallback(async () => {
+    const root = vaultRef.current?.path;
+    if (!root) return;
+    try {
+      setRefreshing(true);
+      await refreshNotes(root, query);
+      setStatus('Folders refreshed');
+    } catch (error) {
+      setStatus(`Refresh failed: ${message(error)}`);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [query, refreshNotes]);
 
   useEffect(() => {
     return () => {
@@ -335,6 +414,7 @@ export default function App() {
   }, [flush, newNote, openFolder]);
 
   const activePath = note?.meta.path ?? null;
+  const searching = query.trim().length > 0;
 
   return (
     <div className="app-shell">
@@ -436,39 +516,60 @@ export default function App() {
       <div className="workspace">
         <aside className={`sidebar ${sidebarOpen ? 'is-open' : ''}`}>
           <div className="sidebar-head">
-            <input
-              className="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search notes…"
-              aria-label="Search notes"
-            />
+            <div className="sidebar-search-row">
+              <input
+                className="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search notes…"
+                aria-label="Search notes"
+              />
+              <button
+                type="button"
+                className={`icon-button sidebar-refresh ${refreshing ? 'is-spinning' : ''}`}
+                onClick={() => void refreshVault()}
+                disabled={refreshing || !vault}
+                aria-label="Refresh folders and notes"
+                title="Refresh folders and notes"
+              >
+                <RefreshIcon />
+              </button>
+            </div>
           </div>
           <div className="note-list">
-            {notes.length === 0 ? (
-              <p className="empty-list">
-                {query ? 'No notes match your search.' : 'No notes yet. Create one to get started.'}
-              </p>
-            ) : (
-              notes.map((item) => (
-                <button
-                  key={item.path}
-                  className={`note-row ${item.path === activePath ? 'is-active' : ''}`}
-                  onClick={() => void loadNote(item.path)}
-                >
-                  <span className="note-row-title">{item.title}</span>
-                  <span className="note-row-meta">
-                    {item.path} · {formatModified(item.modified)}
-                  </span>
-                  {item.tags.length > 0 && (
-                    <span className="note-row-tags">
-                      {item.tags.slice(0, 3).map((tag) => (
-                        <span key={tag} className="tag-chip">#{tag}</span>
-                      ))}
+            {searching ? (
+              notes.length === 0 ? (
+                <p className="empty-list">No notes match your search.</p>
+              ) : (
+                notes.map((item) => (
+                  <button
+                    key={item.path}
+                    className={`note-row ${item.path === activePath ? 'is-active' : ''}`}
+                    onClick={() => void loadNote(item.path)}
+                  >
+                    <span className="note-row-title">{item.title}</span>
+                    <span className="note-row-meta">
+                      {item.path} · {formatModified(item.modified)}
                     </span>
-                  )}
-                </button>
-              ))
+                    {item.tags.length > 0 && (
+                      <span className="note-row-tags">
+                        {item.tags.slice(0, 3).map((tag) => (
+                          <span key={tag} className="tag-chip">#{tag}</span>
+                        ))}
+                      </span>
+                    )}
+                  </button>
+                ))
+              )
+            ) : (
+              <FolderTree
+                folders={folders}
+                notes={allNotes}
+                activePath={activePath}
+                collapsedFolders={collapsedFolders}
+                onToggleFolder={toggleFolder}
+                onOpenNote={(path) => void loadNote(path)}
+              />
             )}
           </div>
           <div className="sidebar-footer" title={vault?.path ?? ''}>

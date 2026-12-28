@@ -1,7 +1,7 @@
 use crate::{
     error::{CoreError, Result},
     frontmatter, hex_lower,
-    model::{CanvasMeta, Note, NoteMeta, VaultInfo},
+    model::{CanvasMeta, FolderMeta, Note, NoteMeta, VaultInfo},
 };
 use chrono::DateTime;
 use sha2::{Digest, Sha256};
@@ -119,6 +119,39 @@ impl Vault {
 
         notes.sort_by(|a, b| b.modified.cmp(&a.modified));
         Ok(notes)
+    }
+
+    /// Lists every visible folder in the vault, including empty folders and folders
+    /// nested inside other folders. Hidden dot-folders and Marknotes' own backup
+    /// folder use the same ignore rules as notes.
+    pub fn list_folders(&self) -> Result<Vec<FolderMeta>> {
+        let mut folders = Vec::new();
+        for entry in WalkDir::new(&self.root)
+            .min_depth(1)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| entry.depth() == 0 || !self.is_ignored(entry.path()))
+            .filter_map(|entry| entry.ok())
+        {
+            if !entry.file_type().is_dir() {
+                continue;
+            }
+
+            let path = self.relative(entry.path())?;
+            let (parent, name) = match path.rsplit_once('/') {
+                Some((parent, name)) => (Some(parent.to_string()), name.to_string()),
+                None => (None, path.clone()),
+            };
+            folders.push(FolderMeta { path, name, parent });
+        }
+
+        folders.sort_by(|a, b| {
+            a.path
+                .to_lowercase()
+                .cmp(&b.path.to_lowercase())
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        Ok(folders)
     }
 
     pub fn read_note(&self, relative: &str) -> Result<Note> {
@@ -309,6 +342,125 @@ pub fn default_vault_path() -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Turns user-provided vault locations into a filesystem path. This accepts a
+/// normal folder path as well as Windows Explorer search links such as
+/// `search-ms:displayname=Search%20Results...&crumb=location:C%3A%5C%5CVault`.
+pub fn normalize_vault_path(input: &str) -> Result<String> {
+    let trimmed = input.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::InvalidVaultPath(
+            "Vault path cannot be empty".to_string(),
+        ));
+    }
+
+    let path = if trimmed
+        .as_bytes()
+        .get(.."search-ms:".len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"search-ms:"))
+    {
+        search_uri_location(trimmed).ok_or_else(|| {
+            CoreError::InvalidVaultPath(format!(
+                "Search link does not contain a crumb=location folder: {trimmed}"
+            ))
+        })?
+    } else {
+        trimmed.to_string()
+    };
+
+    let path = normalize_windows_separators(path.trim());
+    if path.is_empty() {
+        return Err(CoreError::InvalidVaultPath(
+            "Vault path cannot be empty".to_string(),
+        ));
+    }
+    Ok(path)
+}
+
+fn search_uri_location(uri: &str) -> Option<String> {
+    let body = uri.get("search-ms:".len()..)?;
+    let query = body.strip_prefix('?').unwrap_or(body);
+    for part in query.split('&') {
+        let Some((key, value)) = part.split_once('=') else {
+            continue;
+        };
+        if !key.eq_ignore_ascii_case("crumb") {
+            continue;
+        }
+        let decoded = percent_decode(value);
+        let lower = decoded.to_ascii_lowercase();
+        if lower.starts_with("location:") {
+            let location = decoded["location:".len()..].trim();
+            if !location.is_empty() {
+                return Some(location.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn percent_decode(value: &str) -> String {
+    fn hex(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2])) {
+                decoded.push(high * 16 + low);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+fn normalize_windows_separators(path: &str) -> String {
+    let looks_windows =
+        path.as_bytes().get(1) == Some(&b':') || path.starts_with("\\\\") || path.starts_with("//");
+    if !looks_windows {
+        return path.to_string();
+    }
+
+    let unc = path.starts_with("\\\\") || path.starts_with("//");
+    let body = if unc { &path[2..] } else { path };
+    let mut normalized = String::with_capacity(path.len());
+    let mut previous_separator = false;
+    for ch in body.chars() {
+        if ch == '\\' || ch == '/' {
+            if !previous_separator {
+                normalized.push('\\');
+            }
+            previous_separator = true;
+        } else {
+            normalized.push(ch);
+            previous_separator = false;
+        }
+    }
+
+    if unc {
+        let trimmed = normalized.trim_end_matches('\\');
+        format!("\\\\{trimmed}")
+    } else {
+        // Keep a drive root such as `C:\` intact, but drop a trailing separator
+        // from normal folders like `C:\Vault\`.
+        if normalized.len() > 3 && normalized.ends_with('\\') {
+            normalized.pop();
+        }
+        normalized
+    }
+}
+
 fn hash(content: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(content.as_bytes());
@@ -391,5 +543,89 @@ mod tests {
         let vault = Vault::open(&root).unwrap();
         assert!(vault.resolve("../secret.md").is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn lists_empty_and_nested_folders() {
+        let root = std::env::temp_dir().join(format!("marknotes-test-{}", Ulid::generate()));
+        let vault = Vault::open(&root).unwrap();
+        fs::create_dir_all(root.join("Empty")).unwrap();
+        fs::create_dir_all(root.join("Projects").join("2026").join("Ideas")).unwrap();
+        fs::create_dir_all(root.join("Projects").join("Empty child")).unwrap();
+        fs::create_dir_all(root.join(".obsidian")).unwrap();
+        fs::create_dir_all(root.join(".obsidian").join("plugins")).unwrap();
+        fs::create_dir_all(root.join("Marknotes Backups")).unwrap();
+        fs::write(root.join("Root.md"), "# Root\n").unwrap();
+        fs::write(root.join("Projects").join("Plan.md"), "# Plan\n").unwrap();
+        fs::write(root.join(".obsidian").join("Hidden.md"), "# Hidden\n").unwrap();
+
+        let folders = vault.list_folders().unwrap();
+        let entries: Vec<(String, String, Option<String>)> = folders
+            .into_iter()
+            .map(|folder| (folder.path, folder.name, folder.parent))
+            .collect();
+        let paths: Vec<&str> = entries.iter().map(|(path, _, _)| path.as_str()).collect();
+
+        assert_eq!(
+            paths,
+            vec![
+                "Empty",
+                "Projects",
+                "Projects/2026",
+                "Projects/2026/Ideas",
+                "Projects/Empty child",
+            ]
+        );
+        assert!(entries.contains(&(
+            "Projects/2026/Ideas".to_string(),
+            "Ideas".to_string(),
+            Some("Projects/2026".to_string())
+        )));
+        assert!(entries.contains(&("Projects".to_string(), "Projects".to_string(), None)));
+
+        let notes: Vec<String> = vault
+            .list_notes(None)
+            .unwrap()
+            .into_iter()
+            .map(|note| note.path)
+            .collect();
+        assert_eq!(notes.len(), 2);
+        assert!(notes.contains(&"Root.md".to_string()));
+        assert!(notes.contains(&"Projects/Plan.md".to_string()));
+        assert!(!notes.iter().any(|path| path.contains(".obsidian")));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn normalizes_windows_search_links_to_a_vault_path() {
+        assert_eq!(
+            normalize_vault_path(
+                r"search-ms:displayname=Search%20Results%20in%20Local%20Disk%20(C%3A)&crumb=location:C%3A%5C\Obsidian Vault"
+            )
+            .unwrap(),
+            r"C:\Obsidian Vault"
+        );
+        assert_eq!(
+            normalize_vault_path(
+                "search-ms:displayname=Search%20Results&crumb=location:C%3A%5C%5CObsidian%20Vault"
+            )
+            .unwrap(),
+            r"C:\Obsidian Vault"
+        );
+        assert_eq!(
+            normalize_vault_path(r#"  "C:\Obsidian Vault\"  "#).unwrap(),
+            r"C:\Obsidian Vault"
+        );
+        assert_eq!(
+            normalize_vault_path("C:/Obsidian Vault").unwrap(),
+            r"C:\Obsidian Vault"
+        );
+        assert_eq!(
+            normalize_vault_path("/home/demo/Vault").unwrap(),
+            "/home/demo/Vault"
+        );
+        assert!(normalize_vault_path("search-ms:displayname=NoLocation").is_err());
+        assert!(normalize_vault_path("   ").is_err());
     }
 }
