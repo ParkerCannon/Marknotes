@@ -12,6 +12,7 @@ import QueryView from './QueryView';
 import UpdateButton from './UpdateButton';
 import UpdateStatus from './UpdateStatus';
 import { useUpdater } from './useUpdater';
+import { NOTE_COLORS, isNoteColor, normalizeNoteColor } from './noteColors';
 import { applyTheme, preferredTheme, rememberTheme, storedTheme, type Theme } from './theme';
 import type { FolderMeta, Note, NoteMeta, VaultInfo } from './types';
 
@@ -91,6 +92,9 @@ export default function App() {
   const [folders, setFolders] = useState<FolderMeta[]>([]);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const [refreshing, setRefreshing] = useState(false);
+  const [colorMenuOpen, setColorMenuOpen] = useState(false);
+  const [colorBusy, setColorBusy] = useState(false);
+  const [graphRevision, setGraphRevision] = useState(0);
   const [note, setNote] = useState<Note | null>(null);
   const [pendingHeading, setPendingHeading] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -194,6 +198,7 @@ export default function App() {
       const loaded = await api.readNote(vaultPath, path);
       activePathRef.current = path;
       setNote(loaded);
+      setColorMenuOpen(false);
       setPendingHeading(heading ?? null);
       setView('notes');
       setSidebarOpen(false);
@@ -373,6 +378,35 @@ export default function App() {
     }
   }, [autoBackup, flush, query, refreshNotes]);
 
+  const applyNoteColor = useCallback(
+    async (color: string | null) => {
+      const root = vaultRef.current?.path;
+      const path = activePathRef.current;
+      if (!root || !path) return;
+      setColorBusy(true);
+      try {
+        if (pending.current[path] !== undefined) await flush(path, pending.current[path]);
+        await api.setNoteColor(root, path, color);
+        const updated = await api.readNote(root, path);
+        const meta = updated.meta;
+        setNote((current) =>
+          current && current.meta.path === path ? updated : current,
+        );
+        setNotes((current) => current.map((item) => (item.path === path ? meta : item)));
+        setAllNotes((current) => current.map((item) => (item.path === path ? meta : item)));
+        setGraphRevision((value) => value + 1);
+        setColorMenuOpen(false);
+        setStatus(color ? `Note color set to ${color}` : 'Note color cleared');
+        autoBackup('continuous');
+      } catch (error) {
+        setStatus(`Could not set note color: ${message(error)}`);
+      } finally {
+        setColorBusy(false);
+      }
+    },
+    [autoBackup, flush],
+  );
+
   const deleteCurrent = useCallback(async () => {
     const root = vaultRef.current?.path;
     const path = activePathRef.current;
@@ -415,6 +449,8 @@ export default function App() {
 
   const activePath = note?.meta.path ?? null;
   const searching = query.trim().length > 0;
+  const noteColor =
+    note && isNoteColor(note.meta.color) ? normalizeNoteColor(note.meta.color) : null;
 
   return (
     <div className="app-shell">
@@ -547,7 +583,16 @@ export default function App() {
                     className={`note-row ${item.path === activePath ? 'is-active' : ''}`}
                     onClick={() => void loadNote(item.path)}
                   >
-                    <span className="note-row-title">{item.title}</span>
+                    <span className="note-row-title-line">
+                      {isNoteColor(item.color) && (
+                        <span
+                          className="note-row-dot"
+                          style={{ backgroundColor: normalizeNoteColor(item.color) }}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="note-row-title">{item.title}</span>
+                    </span>
                     <span className="note-row-meta">
                       {item.path} · {formatModified(item.modified)}
                     </span>
@@ -587,6 +632,7 @@ export default function App() {
               root={vault.path}
               focus={activePath}
               theme={theme}
+              revision={graphRevision}
               onOpenNote={(path) => void loadNote(path)}
               onStatus={setStatus}
             />
@@ -619,6 +665,54 @@ export default function App() {
                   <span className="note-path">{note.meta.path}</span>
                 </div>
                 <div className="note-actions">
+                  <div className="note-color-control">
+                    <button
+                      type="button"
+                      className="icon-button color-picker-button"
+                      onClick={() => setColorMenuOpen((open) => !open)}
+                      disabled={colorBusy}
+                      aria-label="Note color"
+                      aria-expanded={colorMenuOpen}
+                      aria-haspopup="menu"
+                      title="Note color"
+                    >
+                      <span
+                        className="color-swatch-current"
+                        style={{ backgroundColor: noteColor ?? 'var(--muted)' }}
+                      />
+                    </button>
+                    {colorMenuOpen && (
+                      <div className="color-popover" role="menu" aria-label="Note color">
+                        <span className="color-popover-title">Color code note</span>
+                        <div className="color-swatches">
+                          {NOTE_COLORS.map((option) => (
+                            <button
+                              key={option.value}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={noteColor === option.value}
+                              className={`color-swatch ${noteColor === option.value ? 'is-selected' : ''}`}
+                              style={{ backgroundColor: option.value }}
+                              title={option.label}
+                              aria-label={`${option.label} (${option.value})`}
+                              disabled={colorBusy}
+                              onClick={() => void applyNoteColor(option.value)}
+                            />
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={noteColor === null}
+                          className="link-button color-clear"
+                          disabled={colorBusy}
+                          onClick={() => void applyNoteColor(null)}
+                        >
+                          None
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <button className="button subtle" onClick={() => void renameCurrent()}>
                     Rename
                   </button>

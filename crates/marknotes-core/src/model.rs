@@ -17,6 +17,7 @@ pub struct NoteMeta {
     pub size: u64,
     pub hash: String,
     pub tags: Vec<String>,
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

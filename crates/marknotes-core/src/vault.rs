@@ -180,6 +180,18 @@ impl Vault {
         self.meta_from(&path, &content)
     }
 
+    /// Sets or clears the note's graph color in frontmatter without rewriting
+    /// the rest of the note.
+    pub fn set_note_color(&self, relative: &str, color: Option<&str>) -> Result<NoteMeta> {
+        let path = self.resolve(relative)?;
+        if !path.is_file() {
+            return Err(CoreError::NoteNotFound(relative.to_string()));
+        }
+        let content = fs::read_to_string(&path)?;
+        let updated = frontmatter::set_color(&content, color)?;
+        self.write_note(relative, &updated)
+    }
+
     pub fn create_note(&self, folder: Option<&str>, title: Option<&str>) -> Result<Note> {
         let title = title
             .map(str::trim)
@@ -329,6 +341,7 @@ impl Vault {
             size: metadata.len(),
             hash: hash(content),
             tags: frontmatter::tags(content),
+            color: frontmatter::color(content),
         })
     }
 }

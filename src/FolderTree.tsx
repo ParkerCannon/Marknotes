@@ -1,4 +1,5 @@
 import { useId, useMemo } from 'react';
+import { isNoteColor, normalizeNoteColor } from './noteColors';
 import type { FolderMeta, NoteMeta } from './types';
 
 interface FolderNode extends FolderMeta {
@@ -162,7 +163,14 @@ function TreeNote({
         title={`${note.title} · ${note.path}`}
       >
         <span className="tree-note-icon" aria-hidden="true">
-          <NoteIcon />
+          {isNoteColor(note.color) ? (
+            <span
+              className="tree-note-dot"
+              style={{ backgroundColor: normalizeNoteColor(note.color) }}
+            />
+          ) : (
+            <NoteIcon />
+          )}
         </span>
         <span className="tree-note-title">{note.title}</span>
       </button>

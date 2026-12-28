@@ -178,6 +178,98 @@ pub fn tags(content: &str) -> Vec<String> {
     result
 }
 
+/// Reads a note's graph color from frontmatter. Accepts `#RGB` or `#RRGGBB`
+/// (with or without a leading `#`) and returns a normalized lowercase `#rrggbb`.
+pub fn color(content: &str) -> Option<String> {
+    let (frontmatter, _) = split(content);
+    let value = frontmatter.as_deref().and_then(|fm| get_value(fm, "color"))?;
+    normalize_color(&value)
+}
+
+pub fn normalize_color(value: &str) -> Option<String> {
+    let trimmed = value.trim().trim_start_matches('#');
+    let bytes = trimmed.as_bytes();
+    let digits = match bytes.len() {
+        3 | 6 => bytes,
+        _ => return None,
+    };
+    if !digits.iter().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let hex: String = if digits.len() == 3 {
+        String::from_utf8_lossy(digits)
+            .to_ascii_lowercase()
+            .chars()
+            .flat_map(|ch| [ch, ch])
+            .collect()
+    } else {
+        String::from_utf8_lossy(digits).to_ascii_lowercase()
+    };
+    Some(format!("#{hex}"))
+}
+
+/// Sets or removes the `color:` property while keeping all other frontmatter,
+/// body text, and line endings intact.
+pub fn set_color(content: &str, value: Option<&str>) -> Result<String> {
+    let normalized = match value {
+        Some(raw) if !raw.trim().is_empty() => Some(
+            normalize_color(raw).ok_or_else(|| {
+                CoreError::Frontmatter(format!("Invalid color: {raw}"))
+            })?,
+        ),
+        _ => None,
+    };
+
+    let (frontmatter, body) = split(content);
+    let newline = newline_for(content);
+    let Some(fm) = frontmatter else {
+        if normalized.is_none() {
+            return Ok(content.to_string());
+        }
+        let updated = format!("color: {}{newline}", normalized.unwrap_or_default());
+        return Ok(join(&updated, &body, newline));
+    };
+
+    let mut lines = Vec::new();
+    let mut replaced = false;
+    for line in fm.split_inclusive('\n') {
+        let ending = if line.ends_with("\r\n") {
+            "\r\n"
+        } else if line.ends_with('\n') {
+            "\n"
+        } else {
+            ""
+        };
+        let text = line.trim_end_matches(['\r', '\n']);
+        let is_color = text
+            .trim()
+            .split_once(':')
+            .is_some_and(|(key, _)| key.trim() == "color");
+        if is_color {
+            replaced = true;
+            if let Some(ref hex) = normalized {
+                lines.push(format!("color: {hex}{ending}"));
+            }
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+
+    let mut updated = lines.concat();
+    if !replaced {
+        if let Some(hex) = normalized {
+            if !updated.is_empty() && !updated.ends_with('\n') {
+                updated.push_str(newline);
+            }
+            updated.push_str(&format!("color: {hex}{newline}"));
+        }
+    }
+    if updated.trim().is_empty() {
+        return Ok(body);
+    }
+    Ok(join(&updated, &body, newline))
+}
+
 pub fn validate_id(id: &str) -> Result<()> {
     Ulid::from_string(id)
         .map(|_| ())
@@ -209,5 +301,42 @@ mod tests {
         let (updated, actual) = ensure_id(&content).unwrap();
         assert_eq!(updated, content);
         assert_eq!(actual, id);
+    }
+
+    #[test]
+    fn reads_and_updates_note_color_without_touching_other_fields() {
+        let content = "---\r\nid: 01J00000000000000000000000\r\ntags: [idea]\r\n---\r\n# Body\r\n";
+        assert_eq!(color(content), None);
+        assert_eq!(normalize_color("#ABC"), Some("#aabbcc".to_string()));
+        assert_eq!(normalize_color("red"), None);
+
+        let colored = set_color(content, Some("#4F6F52")).unwrap();
+        assert_eq!(color(&colored), Some("#4f6f52".to_string()));
+        assert!(colored.contains("id: 01J00000000000000000000000\r\n"));
+        assert!(colored.contains("tags: [idea]\r\n"));
+        assert!(colored.ends_with("# Body\r\n"));
+
+        let recolored = set_color(&colored, Some("#3f6b8a")).unwrap();
+        assert_eq!(color(&recolored), Some("#3f6b8a".to_string()));
+        assert!(!recolored.contains("#4f6f52"));
+
+        let cleared = set_color(&recolored, None).unwrap();
+        assert_eq!(color(&cleared), None);
+        assert!(cleared.contains("tags: [idea]\r\n"));
+        assert!(cleared.ends_with("# Body\r\n"));
+        assert!(set_color(&cleared, Some("javascript:alert(1)")).is_err());
+    }
+
+    #[test]
+    fn sets_color_on_notes_without_frontmatter() {
+        let content = "# Hello\n\nBody\n";
+        let colored = set_color(content, Some("#abc")).unwrap();
+        assert_eq!(color(&colored), Some("#aabbcc".to_string()));
+        assert!(colored.ends_with("# Hello\n\nBody\n"));
+        assert_eq!(set_color(content, None).unwrap(), content);
+
+        // A frontmatter containing only `color` is removed cleanly when cleared.
+        let only_color = set_color("# Hello\n", Some("#123456")).unwrap();
+        assert_eq!(set_color(&only_color, None).unwrap(), "# Hello\n");
     }
 }

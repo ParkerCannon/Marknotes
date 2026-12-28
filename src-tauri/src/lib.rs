@@ -76,6 +76,13 @@ fn write_note(root: String, path: String, content: String) -> Result<NoteMeta, S
 }
 
 #[tauri::command]
+fn set_note_color(root: String, path: String, color: Option<String>) -> Result<NoteMeta, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.set_note_color(&path, color.as_deref()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn create_note(
     root: String,
     folder: Option<String>,
@@ -229,6 +236,7 @@ pub fn run() {
             list_folders,
             read_note,
             write_note,
+            set_note_color,
             create_note,
             rename_note,
             graph_data,

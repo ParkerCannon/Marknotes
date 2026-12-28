@@ -11,6 +11,7 @@ export interface NoteMeta {
   size: number;
   hash: string;
   tags: string[];
+  color: string | null;
 }
 
 export interface Note {
@@ -24,16 +25,22 @@ export interface FolderMeta {
   parent: string | null;
 }
 
+export type GraphNodeKind = 'note' | 'folder';
+export type GraphEdgeKind = 'link' | 'contains' | 'sibling';
+
 export interface GraphNode {
   id: string;
   path: string;
   title: string;
+  kind: GraphNodeKind;
+  color: string | null;
   degree: number;
 }
 
 export interface GraphEdge {
   source: string;
   target: string;
+  kind: GraphEdgeKind;
 }
 
 export interface GraphData {

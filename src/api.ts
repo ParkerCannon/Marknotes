@@ -25,6 +25,8 @@ export const api = {
   readNote: (root: string, path: string) => invoke<Note>('read_note', { root, path }),
   writeNote: (root: string, path: string, content: string) =>
     invoke<NoteMeta>('write_note', { root, path, content }),
+  setNoteColor: (root: string, path: string, color: string | null) =>
+    invoke<NoteMeta>('set_note_color', { root, path, color }),
   createNote: (root: string, folder: string | null, title: string | null) =>
     invoke<Note>('create_note', { root, folder, title }),
   renameNote: (root: string, from: string, to: string) =>

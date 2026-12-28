@@ -15,6 +15,7 @@ A Marknotes vault is a folder of plain files. The Markdown file is the source of
 - YAML frontmatter holds properties. Unknown keys must be preserved.
 - The only system property is `id`, a ULID used for stable note identity. It is hidden in the property UI by default.
 - `title` is optional. If absent, the first H1 is used; if that is absent, the filename is used.
+- `color` is optional. It stores a graph color as `#rrggbb` (3-digit hex is also accepted and normalized). Invalid values are ignored; unknown frontmatter keys are preserved.
 - Tags may be declared in frontmatter (`tags: [idea, project]`) or inline (`#tag`). Nested tags use `/`.
 
 ## Markdown dialect (v0)
