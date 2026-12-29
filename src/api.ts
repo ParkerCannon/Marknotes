@@ -4,7 +4,9 @@ import type {
   BackupResult,
   BackupSettings,
   BackupStatus,
+  BackupEncryption,
   CanvasMeta,
+  ExportResult,
   FolderMeta,
   GraphData,
   LocalAiProvider,
@@ -18,7 +20,11 @@ import type {
 
 export const api = {
   ensureDefaultVault: () => invoke<VaultInfo>('ensure_default_vault'),
+  startupVault: () => invoke<VaultInfo>('startup_vault'),
+  recentVaults: () => invoke<string[]>('recent_vaults'),
   openVault: (path: string) => invoke<VaultInfo>('open_vault', { path }),
+  exportVault: (root: string, target: string) =>
+    invoke<ExportResult>('export_vault', { root, target }),
   listNotes: (root: string, query?: string) =>
     invoke<NoteMeta[]>('list_notes', { root, query: query ?? null }),
   listFolders: (root: string) => invoke<FolderMeta[]>('list_folders', { root }),
@@ -48,8 +54,18 @@ export const api = {
   backupStatus: (root: string) => invoke<BackupStatus>('backup_status', { root }),
   backupNow: (root: string, mode: BackupMode) =>
     invoke<BackupResult>('backup_now', { root, mode }),
-  restoreBackup: (archive: string, target: string) =>
-    invoke<string>('restore_backup', { archive, target }),
+  unlockBackupPassphrase: (passphrase: string) =>
+    invoke<void>('unlock_backup_passphrase', { passphrase }),
+  lockBackupPassphrase: () => invoke<void>('lock_backup_passphrase'),
+  backupPassphraseStatus: () => invoke<boolean>('backup_passphrase_status'),
+  setBackupEncryption: (mode: BackupEncryption) =>
+    invoke<BackupSettings>('set_backup_encryption', { mode }),
+  importRecoveryIdentity: (identity: string) =>
+    invoke<BackupSettings>('import_recovery_identity', { identity }),
+  restoreBackup: (archive: string, target: string, passphrase: string | null) =>
+    invoke<string>('restore_backup', { archive, target, passphrase }),
+  restoreLatestBackup: (folder: string, target: string, passphrase: string | null) =>
+    invoke<string>('restore_latest_backup', { folder, target, passphrase }),
   localAiStatus: () => invoke<LocalAiStatus>('local_ai_status'),
   configureLocalAi: (
     provider: LocalAiProvider,

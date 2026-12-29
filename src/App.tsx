@@ -92,6 +92,8 @@ export default function App() {
   const [folders, setFolders] = useState<FolderMeta[]>([]);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const [refreshing, setRefreshing] = useState(false);
+  const [recentVaults, setRecentVaults] = useState<string[]>([]);
+  const [vaultMenuOpen, setVaultMenuOpen] = useState(false);
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [colorBusy, setColorBusy] = useState(false);
   const [graphRevision, setGraphRevision] = useState(0);
@@ -208,6 +210,14 @@ export default function App() {
     }
   }, []);
 
+  const loadRecentVaults = useCallback(async () => {
+    try {
+      setRecentVaults(await api.recentVaults());
+    } catch {
+      // Recent vaults are a convenience; ignore read failures.
+    }
+  }, []);
+
   const activateVault = useCallback(
     async (info: VaultInfo) => {
       vaultRef.current = info;
@@ -223,16 +233,17 @@ export default function App() {
       setVault({ ...info, noteCount: items.length });
       if (items[0]) await loadNote(items[0].path, info.path);
       setStatus(`Opened ${info.name}`);
+      void loadRecentVaults();
       autoBackup('daily');
     },
-    [autoBackup, loadNote, refreshNotes],
+    [autoBackup, loadNote, loadRecentVaults, refreshNotes],
   );
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const info = await api.ensureDefaultVault();
+        const info = await api.startupVault();
         if (!cancelled) await activateVault(info);
       } catch (error) {
         if (!cancelled) setStatus(`Startup failed: ${message(error)}`);
@@ -341,6 +352,32 @@ export default function App() {
       setStatus(`Could not open folder: ${message(error)}`);
     }
   }, [activateVault, flushAll]);
+
+  const switchVault = useCallback(
+    async (path: string) => {
+      try {
+        flushAll();
+        const info = await api.openVault(path);
+        setVaultMenuOpen(false);
+        await activateVault(info);
+      } catch (error) {
+        setStatus(`Could not open vault: ${message(error)}`);
+      }
+    },
+    [activateVault, flushAll],
+  );
+
+  const copyVaultPath = useCallback(async () => {
+    const path = vaultRef.current?.path;
+    if (!path) return;
+    try {
+      await navigator.clipboard.writeText(path);
+      setStatus('Vault path copied');
+    } catch {
+      window.prompt('Vault path:', path);
+      setStatus('Vault path copied');
+    }
+  }, []);
 
   const newNote = useCallback(async () => {
     const root = vaultRef.current?.path;
@@ -617,8 +654,61 @@ export default function App() {
               />
             )}
           </div>
-          <div className="sidebar-footer" title={vault?.path ?? ''}>
-            {vault?.path ?? 'No vault selected'}
+          <div className="sidebar-footer">
+            <div className="sidebar-footer-row">
+              <button
+                type="button"
+                className="sidebar-vault-path"
+                onClick={() => void copyVaultPath()}
+                title={`${vault?.path ?? 'No vault selected'} (click to copy)`}
+              >
+                {vault?.path ?? 'No vault selected'}
+              </button>
+              <button
+                type="button"
+                className="icon-button sidebar-vault-menu"
+                onClick={() => setVaultMenuOpen((open) => !open)}
+                aria-label="Recent vaults"
+                aria-expanded={vaultMenuOpen}
+                aria-haspopup="menu"
+                title="Recent vaults"
+              >
+                ⋯
+              </button>
+            </div>
+            {vaultMenuOpen && (
+              <div className="vault-menu" role="menu" aria-label="Recent vaults">
+                <span className="vault-menu-title">Recent vaults</span>
+                {recentVaults.length === 0 ? (
+                  <span className="vault-menu-empty">None yet</span>
+                ) : (
+                  recentVaults.map((path) => (
+                    <button
+                      key={path}
+                      type="button"
+                      role="menuitem"
+                      className={`vault-menu-item ${path === vault?.path ? 'is-current' : ''}`}
+                      onClick={() => void switchVault(path)}
+                      title={path}
+                    >
+                      <strong>{path.split(/[\\/]/).pop() || path}</strong>
+                      <small>{path}</small>
+                    </button>
+                  ))
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="vault-menu-action"
+                  onClick={() => {
+                    setVaultMenuOpen(false);
+                    void openFolder();
+                  }}
+                >
+                  Open folder…
+                </button>
+              </div>
+            )}
           </div>
         </aside>
 
@@ -650,7 +740,11 @@ export default function App() {
               onStatus={setStatus}
             />
           ) : view === 'backup' && vault ? (
-            <BackupView root={vault.path} onStatus={setStatus} />
+            <BackupView
+              root={vault.path}
+              onStatus={setStatus}
+              onVaultOpened={(info) => void activateVault(info)}
+            />
           ) : view === 'assistant' ? (
             <AssistantView
               noteTitle={note?.meta.title ?? null}

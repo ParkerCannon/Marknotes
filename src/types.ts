@@ -25,6 +25,12 @@ export interface FolderMeta {
   parent: string | null;
 }
 
+export interface ExportResult {
+  path: string;
+  files: number;
+  folders: number;
+}
+
 export type GraphNodeKind = 'note' | 'folder';
 export type GraphEdgeKind = 'link' | 'contains' | 'sibling';
 
@@ -131,11 +137,13 @@ export interface SavedQuery {
 }
 
 export type BackupMode = 'daily' | 'continuous';
+export type BackupEncryption = 'identity' | 'passphrase';
 
 export interface BackupSettings {
   enabled: boolean;
   folder: string;
   mode: BackupMode;
+  encryption: BackupEncryption;
   identity: string;
   recipient: string;
   lastSnapshot: string | null;
@@ -146,6 +154,7 @@ export interface BackupStatus {
   enabled: boolean;
   folder: string;
   mode: BackupMode;
+  encryption: BackupEncryption;
   recipient: string;
   lastSnapshot: string | null;
   lastBatch: string | null;

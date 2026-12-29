@@ -41,3 +41,11 @@ pub struct CanvasMeta {
     pub path: String,
     pub name: String,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportResult {
+    pub path: String,
+    pub files: usize,
+    pub folders: usize,
+}

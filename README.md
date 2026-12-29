@@ -94,7 +94,13 @@ Toggle **Preview** in the note toolbar to read a note with rendered Markdown. Wi
 
 Click the sun or moon button in the top bar to switch between light and dark mode. The choice is saved on this device; until you choose, Marknotes follows the system theme. The theme applies across notes, the editor, preview, graph, canvas, queries, backup, and assistant views.
 
-Open the **Backup** tab to choose an external folder and enable encrypted backups. A daily snapshot is created on startup; continuous mode also writes small encrypted batches after note changes. Keep the recovery key somewhere safe if you want to restore on another device.
+### Reinstall or move to another device
+
+Your notes are plain `.md` files in the vault folder shown at the bottom of the sidebar (click the path to copy it). Uninstalling or reinstalling Marknotes does not delete that folder, and Marknotes remembers the last vault you opened plus a short list of recent vaults.
+
+To move your notes to another device (including Android), either copy that folder to a location the other device can read, or click **Export vault copy** in the **Backup** tab and choose an empty folder. The copy includes notes, `.canvas` boards, and empty folders, and can be opened directly with **Open folder**.
+
+Encrypted backups are opt-in. Choose an external backup folder in the **Backup** tab to enable them: a daily snapshot is created on startup, and continuous mode also writes small encrypted batches after changes. Archives include empty folders. You can encrypt new backups with either a generated recovery identity (copy the secret key and use **Import recovery key** on the new device) or a passphrase (entered when needed and kept in memory only while Marknotes runs — never written to disk). To recover on a new device, choose **Restore latest…**, pick the folder with your encrypted backups and an empty destination folder, and optionally open the restored vault right away.
 
 Open the **Assistant** tab to use an optional local model. Marknotes does not bundle or download models: install Ollama or a llama.cpp server separately and select one of its models. The assistant stays unavailable on devices with less than 8 GB RAM or fewer than 4 CPU cores, accepts only loopback endpoints (`http://localhost`, `http://127.0.0.1`, or `http://[::1]`), and never sends note text to a remote host. Settings are stored in `Marknotes/local-ai.json` under the OS app-data directory.
 

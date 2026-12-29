@@ -2,12 +2,12 @@ use crate::{
     error::{CoreError, Result},
     hex_lower,
 };
-use age::secrecy::ExposeSecret;
+use age::secrecy::{ExposeSecret, SecretString};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
@@ -23,17 +23,27 @@ pub enum BackupMode {
     Continuous,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum BackupEncryption {
+    #[default]
+    Identity,
+    Passphrase,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BackupSettings {
     pub enabled: bool,
     pub folder: String,
     pub mode: BackupMode,
+    pub encryption: BackupEncryption,
     pub identity: String,
     pub recipient: String,
     pub last_snapshot: Option<String>,
     pub last_batch: Option<String>,
     pub hashes: HashMap<String, String>,
+    pub dirs: Vec<String>,
 }
 
 impl Default for BackupSettings {
@@ -45,11 +55,13 @@ impl Default for BackupSettings {
             enabled: false,
             folder: String::new(),
             mode: BackupMode::Daily,
+            encryption: BackupEncryption::Identity,
             identity: identity.to_string().expose_secret().to_string(),
             recipient,
             last_snapshot: None,
             last_batch: None,
             hashes: HashMap::new(),
+            dirs: Vec::new(),
         }
     }
 }
@@ -60,6 +72,7 @@ pub struct BackupStatus {
     pub enabled: bool,
     pub folder: String,
     pub mode: BackupMode,
+    pub encryption: BackupEncryption,
     pub recipient: String,
     pub last_snapshot: Option<String>,
     pub last_batch: Option<String>,
@@ -108,12 +121,44 @@ pub fn status(root: &Path) -> Result<BackupStatus> {
     status_with(root, &settings_path()?)
 }
 
-pub fn backup_now(root: &Path, mode: BackupMode) -> Result<BackupResult> {
-    backup_now_with(root, &settings_path()?, mode)
+pub fn backup_now(root: &Path, mode: BackupMode, passphrase: Option<&str>) -> Result<BackupResult> {
+    backup_now_with(root, &settings_path()?, mode, passphrase)
 }
 
-pub fn restore(archive: &Path, target: &Path) -> Result<String> {
-    restore_with(&settings_path()?, archive, target)
+pub fn set_encryption(encryption: BackupEncryption) -> Result<BackupSettings> {
+    let path = settings_path()?;
+    let mut settings = load_settings_from(&path)?;
+    settings.encryption = encryption;
+    save_settings_to(&path, &settings)?;
+    Ok(settings)
+}
+
+pub fn import_identity(identity: &str) -> Result<BackupSettings> {
+    import_identity_in(&settings_path()?, identity)
+}
+
+pub fn import_identity_in(path: &Path, identity: &str) -> Result<BackupSettings> {
+    let mut settings = load_settings_from(path)?;
+    let parsed: age::x25519::Identity = identity
+        .trim()
+        .parse()
+        .map_err(|error| CoreError::Backup(format!("Invalid recovery identity: {error}")))?;
+    settings.identity = identity.trim().to_string();
+    settings.recipient = parsed.to_public().to_string();
+    save_settings_to(path, &settings)?;
+    Ok(settings)
+}
+
+pub fn restore(archive: &Path, target: &Path, passphrase: Option<&str>) -> Result<String> {
+    restore_with(&settings_path()?, archive, target, passphrase)
+}
+
+pub fn restore_latest(
+    backup_folder: &Path,
+    target: &Path,
+    passphrase: Option<&str>,
+) -> Result<String> {
+    restore_latest_with(&settings_path()?, backup_folder, target, passphrase)
 }
 
 fn configure_with(
@@ -159,6 +204,7 @@ fn status_with(root: &Path, path: &Path) -> Result<BackupStatus> {
         enabled: settings.enabled,
         folder: settings.folder,
         mode: settings.mode,
+        encryption: settings.encryption,
         recipient: settings.recipient,
         last_snapshot: settings.last_snapshot,
         last_batch: settings.last_batch,
@@ -168,7 +214,12 @@ fn status_with(root: &Path, path: &Path) -> Result<BackupStatus> {
     })
 }
 
-fn backup_now_with(root: &Path, path: &Path, mode: BackupMode) -> Result<BackupResult> {
+fn backup_now_with(
+    root: &Path,
+    path: &Path,
+    mode: BackupMode,
+    passphrase: Option<&str>,
+) -> Result<BackupResult> {
     let mut settings = load_settings_from(path)?;
     if settings.folder.trim().is_empty() {
         return Ok(BackupResult {
@@ -179,11 +230,20 @@ fn backup_now_with(root: &Path, path: &Path, mode: BackupMode) -> Result<BackupR
             pending_changes: 0,
         });
     }
+    if settings.encryption == BackupEncryption::Passphrase
+        && passphrase.filter(|value| !value.is_empty()).is_none()
+    {
+        return Err(CoreError::Backup(
+            "Enter your backup passphrase before creating an encrypted backup".to_string(),
+        ));
+    }
 
     let folder = PathBuf::from(&settings.folder);
     fs::create_dir_all(&folder)?;
     let files = collect_files(root)?;
+    let dirs = collect_dirs(root)?;
     let current = file_hashes(root, &files)?;
+    let current_dirs = relative_dirs(root, &dirs)?;
 
     match mode {
         BackupMode::Daily => {
@@ -199,16 +259,18 @@ fn backup_now_with(root: &Path, path: &Path, mode: BackupMode) -> Result<BackupR
                     kind: "snapshot".to_string(),
                     path: String::new(),
                     message: "Daily snapshot already exists".to_string(),
-                    pending_changes: changed_count(&settings.hashes, &current),
+                    pending_changes: changed_count(&settings.hashes, &current)
+                        + dir_changes(&settings.dirs, &current_dirs),
                 });
             }
 
             let name = format!("marknotes-snapshot-{}.tar.zst.age", timestamp());
-            let archive = build_tar(root, &files, None)?;
-            write_archive(&folder.join(&name), &archive, &settings.recipient)?;
+            let archive = build_tar(root, &files, &dirs, None)?;
+            write_archive(&folder.join(&name), &archive, &settings, passphrase)?;
             settings.last_snapshot = Some(name.clone());
             settings.last_batch = None;
             settings.hashes = current;
+            settings.dirs = sorted_dirs(&current_dirs);
             save_settings_to(path, &settings)?;
 
             Ok(BackupResult {
@@ -220,20 +282,35 @@ fn backup_now_with(root: &Path, path: &Path, mode: BackupMode) -> Result<BackupR
             })
         }
         BackupMode::Continuous => {
-            let mut changed = Vec::new();
+            let mut changed_files = Vec::new();
             for file in &files {
                 let relative = relative_path(root, file)?;
                 if settings.hashes.get(&relative) != current.get(&relative) {
-                    changed.push(file.clone());
+                    changed_files.push(file.clone());
                 }
             }
+            let previous_dirs: HashSet<String> = settings.dirs.iter().cloned().collect();
+            let added_dirs: Vec<PathBuf> = dirs
+                .iter()
+                .filter(|dir| {
+                    relative_path(root, dir)
+                        .map(|relative| !previous_dirs.contains(&relative))
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .collect();
             let mut deletes = Vec::new();
             for old in settings.hashes.keys() {
                 if !current.contains_key(old) {
                     deletes.push(old.clone());
                 }
             }
-            if changed.is_empty() && deletes.is_empty() {
+            for old in &previous_dirs {
+                if !current_dirs.contains(old) {
+                    deletes.push(old.clone());
+                }
+            }
+            if changed_files.is_empty() && added_dirs.is_empty() && deletes.is_empty() {
                 return Ok(BackupResult {
                     created: false,
                     kind: "batch".to_string(),
@@ -245,10 +322,11 @@ fn backup_now_with(root: &Path, path: &Path, mode: BackupMode) -> Result<BackupR
 
             let name = format!("marknotes-batch-{}.tar.zst.age", timestamp());
             let manifest = BatchManifest { deletes };
-            let archive = build_tar(root, &changed, Some(&manifest))?;
-            write_archive(&folder.join(&name), &archive, &settings.recipient)?;
+            let archive = build_tar(root, &changed_files, &added_dirs, Some(&manifest))?;
+            write_archive(&folder.join(&name), &archive, &settings, passphrase)?;
             settings.last_batch = Some(name.clone());
             settings.hashes = current;
+            settings.dirs = sorted_dirs(&current_dirs);
             save_settings_to(path, &settings)?;
 
             Ok(BackupResult {
@@ -262,10 +340,9 @@ fn backup_now_with(root: &Path, path: &Path, mode: BackupMode) -> Result<BackupR
     }
 }
 
-fn restore_with(settings_path: &Path, archive: &Path, target: &Path) -> Result<String> {
-    let settings = load_settings_from(settings_path)?;
+fn ensure_empty_target(target: &Path) -> Result<()> {
     if target.exists() {
-        if fs::read_dir(target)?.next().is_some() {
+        if !target.is_dir() || fs::read_dir(target)?.next().is_some() {
             return Err(CoreError::Backup(
                 "Choose an empty folder to restore into".to_string(),
             ));
@@ -273,17 +350,22 @@ fn restore_with(settings_path: &Path, archive: &Path, target: &Path) -> Result<S
     } else {
         fs::create_dir_all(target)?;
     }
+    Ok(())
+}
+
+fn restore_with(
+    settings_path: &Path,
+    archive: &Path,
+    target: &Path,
+    passphrase: Option<&str>,
+) -> Result<String> {
+    let settings = load_settings_from(settings_path)?;
+    ensure_empty_target(target)?;
 
     let encrypted = fs::read(archive)?;
-    let compressed = decrypt(&encrypted, &settings.identity)?;
+    let compressed = decrypt_bytes(&encrypted, Some(&settings.identity), passphrase)?;
     let archive_bytes = zstd::stream::decode_all(&compressed[..])?;
-
-    let mut tar = tar::Archive::new(&archive_bytes[..]);
-    for entry in tar.entries()? {
-        let mut entry = entry?;
-        entry.unpack_in(target)?;
-    }
-    apply_batch_deletes(&archive_bytes, target)?;
+    unpack_archive(&archive_bytes, target)?;
 
     Ok(format!(
         "Restored {}",
@@ -292,6 +374,76 @@ fn restore_with(settings_path: &Path, archive: &Path, target: &Path) -> Result<S
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| "backup".to_string())
     ))
+}
+
+fn restore_latest_with(
+    settings_path: &Path,
+    backup_folder: &Path,
+    target: &Path,
+    passphrase: Option<&str>,
+) -> Result<String> {
+    let mut settings = load_settings_from(settings_path)?;
+    ensure_empty_target(target)?;
+
+    let (mut snapshots, mut batches) = (Vec::new(), Vec::new());
+    for entry in fs::read_dir(backup_folder)?.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".tar.zst.age") {
+            continue;
+        }
+        if name.starts_with("marknotes-snapshot-") {
+            snapshots.push(name);
+        } else if name.starts_with("marknotes-batch-") {
+            batches.push(name);
+        }
+    }
+    snapshots.sort();
+    batches.sort();
+    let snapshot = snapshots.pop().ok_or_else(|| {
+        CoreError::Backup(format!(
+            "No snapshot found in {}",
+            backup_folder.display()
+        ))
+    })?;
+    let later_batches: Vec<String> = batches
+        .into_iter()
+        .filter(|name| archive_timestamp(name) > archive_timestamp(&snapshot))
+        .collect();
+
+    let mut archive_names = vec![snapshot.clone()];
+    archive_names.extend(later_batches.iter().cloned());
+    for name in &archive_names {
+        let encrypted = fs::read(backup_folder.join(name))?;
+        let compressed = decrypt_bytes(&encrypted, Some(&settings.identity), passphrase)?;
+        let archive_bytes = zstd::stream::decode_all(&compressed[..])?;
+        unpack_archive(&archive_bytes, target)?;
+    }
+
+    // Rebuild the hash/directory baseline so a restored vault continues seamlessly.
+    let restored_files = collect_files(target)?;
+    let restored_dirs = collect_dirs(target)?;
+    settings.folder = backup_folder.to_string_lossy().to_string();
+    settings.last_snapshot = Some(snapshot.clone());
+    settings.last_batch = later_batches.last().cloned();
+    settings.hashes = file_hashes(target, &restored_files)?;
+    settings.dirs = sorted_dirs(&relative_dirs(target, &restored_dirs)?);
+    save_settings_to(settings_path, &settings)?;
+
+    Ok(format!(
+        "Restored {} ({} snapshot + {} batches)",
+        target.display(),
+        archive_names.len() - later_batches.len(),
+        later_batches.len()
+    ))
+}
+
+fn unpack_archive(archive_bytes: &[u8], target: &Path) -> Result<()> {
+    let mut tar = tar::Archive::new(archive_bytes);
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        entry.unpack_in(target)?;
+    }
+    apply_batch_deletes(archive_bytes, target)
 }
 
 fn load_settings_from(path: &Path) -> Result<BackupSettings> {
@@ -330,6 +482,43 @@ fn collect_files(root: &Path) -> Result<Vec<PathBuf>> {
     }
     files.sort();
     Ok(files)
+}
+
+fn collect_dirs(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut dirs = Vec::new();
+    for entry in WalkDir::new(root)
+        .min_depth(1)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| entry.depth() == 0 || !is_ignored(root, entry.path()))
+        .filter_map(|entry| entry.ok())
+    {
+        if entry.file_type().is_dir() {
+            dirs.push(entry.path().to_path_buf());
+        }
+    }
+    dirs.sort();
+    Ok(dirs)
+}
+
+fn relative_dirs(root: &Path, dirs: &[PathBuf]) -> Result<HashSet<String>> {
+    let mut result = HashSet::new();
+    for dir in dirs {
+        result.insert(relative_path(root, dir)?);
+    }
+    Ok(result)
+}
+
+fn sorted_dirs(dirs: &HashSet<String>) -> Vec<String> {
+    let mut result: Vec<String> = dirs.iter().cloned().collect();
+    result.sort();
+    result
+}
+
+fn dir_changes(previous: &[String], current: &HashSet<String>) -> usize {
+    let old: HashSet<&str> = previous.iter().map(String::as_str).collect();
+    old.symmetric_difference(&current.iter().map(String::as_str).collect::<HashSet<&str>>())
+        .count()
 }
 
 fn is_ignored(root: &Path, path: &Path) -> bool {
@@ -376,8 +565,10 @@ fn changed_count(previous: &HashMap<String, String>, current: &HashMap<String, S
 
 fn pending_changes(root: &Path, settings: &BackupSettings) -> Result<usize> {
     let files = collect_files(root)?;
+    let dirs = collect_dirs(root)?;
     let current = file_hashes(root, &files)?;
-    Ok(changed_count(&settings.hashes, &current))
+    let current_dirs = relative_dirs(root, &dirs)?;
+    Ok(changed_count(&settings.hashes, &current) + dir_changes(&settings.dirs, &current_dirs))
 }
 
 fn count_archives(folder: &Path) -> (usize, usize) {
@@ -400,8 +591,16 @@ fn count_archives(folder: &Path) -> (usize, usize) {
     (snapshots, batches)
 }
 
-fn build_tar(root: &Path, files: &[PathBuf], manifest: Option<&BatchManifest>) -> Result<Vec<u8>> {
+fn build_tar(
+    root: &Path,
+    files: &[PathBuf],
+    dirs: &[PathBuf],
+    manifest: Option<&BatchManifest>,
+) -> Result<Vec<u8>> {
     let mut builder = tar::Builder::new(Vec::new());
+    for dir in dirs {
+        builder.append_dir(relative_path(root, dir)?, dir)?;
+    }
     for file in files {
         let mut handle = fs::File::open(file)?;
         builder.append_file(relative_path(root, file)?, &mut handle)?;
@@ -423,9 +622,19 @@ fn build_tar(root: &Path, files: &[PathBuf], manifest: Option<&BatchManifest>) -
     Ok(builder.into_inner()?)
 }
 
-fn write_archive(path: &Path, tar: &[u8], recipient: &str) -> Result<()> {
+fn write_archive(
+    path: &Path,
+    tar: &[u8],
+    settings: &BackupSettings,
+    passphrase: Option<&str>,
+) -> Result<()> {
     let compressed = zstd::stream::encode_all(tar, 3)?;
-    let encrypted = encrypt(&compressed, recipient)?;
+    let encrypted = match settings.encryption {
+        BackupEncryption::Identity => encrypt(&compressed, &settings.recipient)?,
+        BackupEncryption::Passphrase => {
+            encrypt_passphrase(&compressed, passphrase.unwrap_or_default())?
+        }
+    };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -449,20 +658,44 @@ fn encrypt(bytes: &[u8], recipient: &str) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn decrypt(bytes: &[u8], identity: &str) -> Result<Vec<u8>> {
-    let identity: age::x25519::Identity = identity
-        .parse()
-        .map_err(|error| CoreError::Backup(format!("Invalid backup identity: {error}")))?;
-    let decryptor = age::Decryptor::new(&bytes[..])?;
-    if decryptor.is_scrypt() {
-        return Err(CoreError::Backup(
-            "Backup is passphrase-encrypted, not recipient-encrypted".to_string(),
-        ));
-    }
-    let identities: Vec<&dyn age::Identity> = vec![&identity];
-    let mut reader = decryptor.decrypt(identities.into_iter())?;
+fn encrypt_passphrase(bytes: &[u8], passphrase: &str) -> Result<Vec<u8>> {
+    let secret = SecretString::from(passphrase.to_owned());
+    let encryptor = age::Encryptor::with_user_passphrase(secret);
     let mut output = Vec::new();
-    reader.read_to_end(&mut output)?;
+    {
+        let mut writer = encryptor.wrap_output(&mut output)?;
+        writer.write_all(bytes)?;
+        writer.finish()?;
+    }
+    Ok(output)
+}
+
+fn decrypt_bytes(
+    bytes: &[u8],
+    identity: Option<&str>,
+    passphrase: Option<&str>,
+) -> Result<Vec<u8>> {
+    let decryptor = age::Decryptor::new(bytes)?;
+    let mut output = Vec::new();
+    if decryptor.is_scrypt() {
+        let passphrase = passphrase
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| CoreError::Backup("Enter the backup passphrase".to_string()))?;
+        let scrypt = age::scrypt::Identity::new(SecretString::from(passphrase.to_owned()));
+        let identities: Vec<&dyn age::Identity> = vec![&scrypt];
+        let mut reader = decryptor.decrypt(identities.into_iter())?;
+        reader.read_to_end(&mut output)?;
+    } else {
+        let identity = identity.ok_or_else(|| {
+            CoreError::Backup("Import the recovery identity to restore this backup".to_string())
+        })?;
+        let x25519: age::x25519::Identity = identity
+            .parse()
+            .map_err(|error| CoreError::Backup(format!("Invalid backup identity: {error}")))?;
+        let identities: Vec<&dyn age::Identity> = vec![&x25519];
+        let mut reader = decryptor.decrypt(identities.into_iter())?;
+        reader.read_to_end(&mut output)?;
+    }
     Ok(output)
 }
 
@@ -488,6 +721,8 @@ fn apply_batch_deletes(archive: &[u8], target: &Path) -> Result<()> {
             let path = target.join(relative);
             if path.is_file() {
                 fs::remove_file(path)?;
+            } else if path.is_dir() {
+                let _ = fs::remove_dir(path);
             }
         }
     }
@@ -496,6 +731,13 @@ fn apply_batch_deletes(archive: &[u8], target: &Path) -> Result<()> {
 
 fn timestamp() -> String {
     Local::now().format("%Y-%m-%dT%H%M%S%3f").to_string()
+}
+
+fn archive_timestamp(name: &str) -> &str {
+    name.strip_prefix("marknotes-snapshot-")
+        .or_else(|| name.strip_prefix("marknotes-batch-"))
+        .and_then(|rest| rest.strip_suffix(".tar.zst.age"))
+        .unwrap_or("")
 }
 
 #[cfg(test)]
@@ -515,8 +757,17 @@ mod tests {
         let settings = BackupSettings::default();
         let encrypted = encrypt(message, &settings.recipient).unwrap();
         assert_ne!(encrypted, message);
-        let decrypted = decrypt(&encrypted, &settings.identity).unwrap();
+        let decrypted = decrypt_bytes(&encrypted, Some(&settings.identity), None).unwrap();
         assert_eq!(decrypted, message);
+
+        let passphrase = "correct horse battery staple";
+        let passphrase_encrypted = encrypt_passphrase(message, passphrase).unwrap();
+        assert_ne!(passphrase_encrypted, message);
+        assert!(decrypt_bytes(&passphrase_encrypted, Some(&settings.identity), None).is_err());
+        assert_eq!(
+            decrypt_bytes(&passphrase_encrypted, None, Some(passphrase)).unwrap(),
+            message
+        );
     }
 
     #[test]
@@ -526,9 +777,11 @@ mod tests {
         let backups = base.join("backups");
         let restore = base.join("restore");
         let settings_file = base.join("backup.json");
-        fs::create_dir_all(&vault).unwrap();
+        fs::create_dir_all(vault.join("Empty Folder")).unwrap();
+        fs::create_dir_all(vault.join("Removed Folder")).unwrap();
         fs::write(vault.join("one.md"), "# One\n").unwrap();
         fs::write(vault.join("old.md"), "# Old\n").unwrap();
+        fs::write(vault.join("Removed Folder").join("gone.md"), "# Gone\n").unwrap();
 
         let configured = configure_with(
             &vault,
@@ -538,28 +791,115 @@ mod tests {
             BackupMode::Continuous,
         )
         .unwrap();
-        let snapshot = backup_now_with(&vault, &settings_file, BackupMode::Daily).unwrap();
+        let snapshot = backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap();
         assert!(snapshot.created);
         let snapshot_path = PathBuf::from(&configured.folder).join(snapshot.path);
 
         fs::write(vault.join("one.md"), "# One updated\n").unwrap();
         fs::remove_file(vault.join("old.md")).unwrap();
         fs::write(vault.join("two.md"), "# Two\n").unwrap();
-        let batch = backup_now_with(&vault, &settings_file, BackupMode::Continuous).unwrap();
+        fs::remove_dir_all(vault.join("Removed Folder")).unwrap();
+        let batch = backup_now_with(&vault, &settings_file, BackupMode::Continuous, None).unwrap();
         assert!(batch.created);
 
-        let message = restore_with(&settings_file, &snapshot_path, &restore).unwrap();
+        let message = restore_with(&settings_file, &snapshot_path, &restore, None).unwrap();
         assert!(message.starts_with("Restored"));
         assert_eq!(fs::read_to_string(restore.join("one.md")).unwrap(), "# One\n");
         assert!(restore.join("old.md").exists());
+        assert!(restore.join("Empty Folder").is_dir());
+        assert!(restore.join("Removed Folder").is_dir());
 
         let batch_path = PathBuf::from(configured.folder).join(batch.path);
         let restored_batch = base.join("restore-batch");
-        let message = restore_with(&settings_file, &batch_path, &restored_batch).unwrap();
+        let message = restore_with(&settings_file, &batch_path, &restored_batch, None).unwrap();
         assert!(message.starts_with("Restored"));
         assert_eq!(fs::read_to_string(restored_batch.join("one.md")).unwrap(), "# One updated\n");
         assert!(!restored_batch.join("old.md").exists());
         assert!(restored_batch.join("two.md").exists());
+        assert!(!restored_batch.join("Removed Folder").exists());
+
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn restore_latest_replays_snapshot_and_batches_and_rebuilds_baseline() {
+        let base = temp_dir("restore-latest");
+        let vault = base.join("vault");
+        let backups = base.join("backups");
+        let restore = base.join("restore");
+        let settings_file = base.join("backup.json");
+        fs::create_dir_all(vault.join("Empty Leaf")).unwrap();
+        fs::write(vault.join("one.md"), "# One\n").unwrap();
+
+        configure_with(
+            &vault,
+            &settings_file,
+            backups.to_string_lossy().to_string(),
+            true,
+            BackupMode::Continuous,
+        )
+        .unwrap();
+        let snapshot = backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap();
+        assert!(snapshot.created);
+        // Force distinct timestamped batch names.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        fs::write(vault.join("two.md"), "# Two\n").unwrap();
+        let first_batch = backup_now_with(&vault, &settings_file, BackupMode::Continuous, None).unwrap();
+        assert!(first_batch.created);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        fs::write(vault.join("two.md"), "# Two updated\n").unwrap();
+        let second_batch = backup_now_with(&vault, &settings_file, BackupMode::Continuous, None).unwrap();
+        assert!(second_batch.created);
+
+        // Simulate a fresh device: only the identity is imported.
+        let imported = base.join("fresh.json");
+        import_identity_in(&imported, &load_settings_from(&settings_file).unwrap().identity).unwrap();
+        let message = restore_latest_with(&imported, &backups, &restore, None).unwrap();
+        assert!(message.contains("snapshot + 2 batches"), "message: {message}");
+        assert_eq!(fs::read_to_string(restore.join("two.md")).unwrap(), "# Two updated\n");
+        assert!(restore.join("Empty Leaf").is_dir());
+
+        let restored_settings = load_settings_from(&imported).unwrap();
+        assert_eq!(restored_settings.hashes.len(), 2);
+        assert_eq!(restored_settings.last_batch, Some(second_batch.path));
+        assert_eq!(
+            pending_changes(&restore, &restored_settings).unwrap(),
+            0
+        );
+
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn passphrase_mode_restores_on_a_fresh_device() {
+        let base = temp_dir("passphrase");
+        let vault = base.join("vault");
+        let backups = base.join("backups");
+        let restore = base.join("restore");
+        let settings_file = base.join("backup.json");
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("secret.md"), "# Secret\n").unwrap();
+        let passphrase = "a-long-unique-passphrase";
+
+        configure_with(
+            &vault,
+            &settings_file,
+            backups.to_string_lossy().to_string(),
+            true,
+            BackupMode::Daily,
+        )
+        .unwrap();
+        let mut settings = load_settings_from(&settings_file).unwrap();
+        settings.encryption = BackupEncryption::Passphrase;
+        save_settings_to(&settings_file, &settings).unwrap();
+        assert!(backup_now_with(&vault, &settings_file, BackupMode::Daily, None).is_err());
+        let snapshot = backup_now_with(&vault, &settings_file, BackupMode::Daily, Some(passphrase)).unwrap();
+        assert!(snapshot.created);
+
+        let message = restore_latest_with(&settings_file, &backups, &restore, Some(passphrase)).unwrap();
+        assert!(message.contains("Restored"));
+        assert_eq!(fs::read_to_string(restore.join("secret.md")).unwrap(), "# Secret\n");
+        assert!(restore_latest_with(&settings_file, &backups, &base.join("wrong"), Some("wrong")).is_err());
 
         fs::remove_dir_all(base).unwrap();
     }
@@ -582,13 +922,13 @@ mod tests {
         )
         .unwrap();
 
-        let first = backup_now_with(&vault, &settings_file, BackupMode::Daily).unwrap();
+        let first = backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap();
         assert!(first.created);
         assert!(first
             .path
             .contains(&Local::now().format("%Y-%m-%d").to_string()));
 
-        let second = backup_now_with(&vault, &settings_file, BackupMode::Daily).unwrap();
+        let second = backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap();
         assert!(!second.created);
         assert_eq!(count_archives(&backups).0, 1);
 

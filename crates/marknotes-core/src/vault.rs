@@ -1,7 +1,7 @@
 use crate::{
     error::{CoreError, Result},
     frontmatter, hex_lower,
-    model::{CanvasMeta, FolderMeta, Note, NoteMeta, VaultInfo},
+    model::{CanvasMeta, ExportResult, FolderMeta, Note, NoteMeta, VaultInfo},
 };
 use chrono::DateTime;
 use sha2::{Digest, Sha256};
@@ -152,6 +152,57 @@ impl Vault {
                 .then_with(|| a.path.cmp(&b.path))
         });
         Ok(folders)
+    }
+
+    /// Copies every visible file and folder (including empty folders) into an
+    /// empty destination directory, producing a plain portable vault.
+    pub fn export_to(&self, target: impl AsRef<Path>) -> Result<ExportResult> {
+        let target = target.as_ref();
+        if target.exists() {
+            if !target.is_dir() || fs::read_dir(target)?.next().is_some() {
+                return Err(CoreError::InvalidVaultPath(format!(
+                    "Choose an empty folder to export into: {}",
+                    target.display()
+                )));
+            }
+        } else {
+            fs::create_dir_all(target)?;
+        }
+        if let (Ok(root), Ok(dest)) = (self.root.canonicalize(), target.canonicalize()) {
+            if dest.starts_with(&root) || root.starts_with(&dest) {
+                return Err(CoreError::InvalidVaultPath(
+                    "The export folder cannot overlap the vault".to_string(),
+                ));
+            }
+        }
+
+        let mut files = 0;
+        let mut folders = 0;
+        for entry in WalkDir::new(&self.root)
+            .min_depth(1)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| entry.depth() == 0 || !self.is_ignored(entry.path()))
+            .filter_map(|entry| entry.ok())
+        {
+            let relative = self.relative(entry.path())?;
+            let destination = target.join(&relative);
+            if entry.file_type().is_dir() {
+                fs::create_dir_all(&destination)?;
+                folders += 1;
+            } else if entry.file_type().is_file() {
+                if let Some(parent) = destination.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::copy(entry.path(), &destination)?;
+                files += 1;
+            }
+        }
+        Ok(ExportResult {
+            path: target.to_string_lossy().to_string(),
+            files,
+            folders,
+        })
     }
 
     pub fn read_note(&self, relative: &str) -> Result<Note> {
@@ -556,6 +607,29 @@ mod tests {
         let vault = Vault::open(&root).unwrap();
         assert!(vault.resolve("../secret.md").is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn exports_plain_vault_including_empty_folders() {
+        let root = std::env::temp_dir().join(format!("marknotes-test-{}", Ulid::generate()));
+        let export = std::env::temp_dir().join(format!("marknotes-export-{}", Ulid::generate()));
+        let vault = Vault::open(&root).unwrap();
+        fs::create_dir_all(root.join("Projects").join("Empty Child")).unwrap();
+        fs::create_dir_all(root.join(".obsidian")).unwrap();
+        fs::write(root.join("Root.md"), "# Root\n").unwrap();
+        fs::write(root.join("Projects").join("Plan.md"), "# Plan\n").unwrap();
+        fs::write(root.join(".obsidian").join("Hidden.md"), "# Hidden\n").unwrap();
+
+        let result = vault.export_to(&export).unwrap();
+        assert_eq!(result.files, 2);
+        assert_eq!(result.folders, 2);
+        assert_eq!(fs::read_to_string(export.join("Projects").join("Plan.md")).unwrap(), "# Plan\n");
+        assert!(export.join("Projects").join("Empty Child").is_dir());
+        assert!(!export.join(".obsidian").exists());
+        assert!(vault.export_to(&export).is_err());
+
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(export).unwrap();
     }
 
     #[test]

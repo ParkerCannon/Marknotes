@@ -657,14 +657,115 @@ button {
 }
 
 .sidebar-footer {
+  position: relative;
   flex: 0 0 auto;
-  padding: 10px 14px;
+  padding: 8px 10px;
   border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 10px;
+}
+
+.sidebar-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sidebar-vault-path {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.sidebar-vault-path:hover {
+  color: var(--text);
+}
+
+.sidebar-vault-menu {
+  width: 26px;
+  height: 26px;
+  border-color: transparent;
+  font-size: 15px;
+}
+
+.vault-menu {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 280px;
+  padding: 8px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.vault-menu-title,
+.vault-menu-empty {
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.vault-menu-item,
+.vault-menu-action {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.vault-menu-item:hover,
+.vault-menu-action:hover {
+  background: var(--surface-soft);
+}
+
+.vault-menu-item.is-current {
+  background: var(--accent-soft);
+}
+
+.vault-menu-item strong {
+  font-size: 12px;
+}
+
+.vault-menu-item small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vault-menu-action {
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 8px 8px;
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .editor-pane {
@@ -1754,7 +1855,8 @@ button {
   white-space: nowrap;
 }
 
-.backup-row select {
+.backup-row select,
+.backup-input {
   height: 34px;
   max-width: 210px;
   padding: 0 10px;
@@ -1763,6 +1865,24 @@ button {
   background: var(--bg);
   color: var(--text);
   font-size: 12px;
+}
+
+.backup-input {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.backup-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.backup-passphrase-row,
+.backup-import-row {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  margin-top: 4px;
 }
 
 .backup-row input[type='checkbox'] {
@@ -2394,7 +2514,8 @@ button {
     max-width: 62%;
   }
 
-  .backup-row select {
+  .backup-row select,
+  .backup-input {
     max-width: none;
   }
 

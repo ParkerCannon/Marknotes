@@ -56,13 +56,15 @@ Canvas files use JSON Canvas 1.0 (`.canvas`). New text cards are backed by `.md`
 
 ## Backups
 
-Backups are stored outside the vault in a folder chosen by the user. Settings live in app data at `Marknotes/backup.json` and include an age x25519 recipient and identity. The recipient encrypts archives; the identity is required to decrypt them, so keep a copy in a separate secure place if another device must restore them.
+Backups are stored outside the vault in a folder chosen by the user. Settings live in app data at `Marknotes/backup.json` and include an age x25519 recipient and identity. The recipient encrypts identity-mode archives; the identity is required to decrypt them, so keep a copy in a separate secure place if another device must restore them. Passphrase-mode archives use age scrypt; the passphrase is never written to disk and must be entered on any device that restores them.
 
-- Daily snapshots are named `marknotes-snapshot-*.tar.zst.age` and contain the full vault. At most one is created per local day.
-- Continuous mode adds `marknotes-batch-*.tar.zst.age` files containing only files whose SHA-256 hash changed since the last backup, plus a `.marknotes-batch.json` deletion manifest.
-- Archives are a tar stream compressed with zstd and encrypted with age. They are opaque without the identity.
-- Restore requires an empty target folder, decrypts one archive, unpacks it, and applies any deletion manifest inside it. To reach the latest state, restore the most recent snapshot first, then replay later batches in filename order.
+- Daily snapshots are named `marknotes-snapshot-*.tar.zst.age` and contain the full vault, including empty folders. At most one is created per local day.
+- Continuous mode adds `marknotes-batch-*.tar.zst.age` files containing only files whose SHA-256 hash changed since the last backup, newly added or removed empty folders, and a `.marknotes-batch.json` deletion manifest.
+- Archives are a tar stream compressed with zstd and encrypted with age (x25519 recipient or scrypt passphrase). They are opaque without the corresponding key.
+- Restore requires an empty target folder, decrypts one archive, unpacks it, and applies any deletion manifest inside it. **Restore latest** finds the newest snapshot, replays all later batches by timestamp in order, and rebuilds the hash/folder baseline for the restored vault.
 - Dotfiles and the backup folder itself are excluded from archives.
+
+A plain portable copy of the vault (notes, `.canvas` files, and empty folders) can also be exported to an empty folder without encryption. `Marknotes/vaults.json` in app data remembers the last opened vault and a short list of recent vaults.
 
 ## Local assistant
 

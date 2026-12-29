@@ -1,12 +1,51 @@
 use marknotes_core::{
-    backup::{self, BackupMode, BackupResult, BackupSettings, BackupStatus},
+    backup::{self, BackupEncryption, BackupMode, BackupResult, BackupSettings, BackupStatus},
     links::GraphData,
     local_ai::{self, LocalAiProvider, LocalAiStatus},
-    model::{CanvasMeta, FolderMeta, Note, NoteMeta, VaultInfo},
+    model::{CanvasMeta, ExportResult, FolderMeta, Note, NoteMeta, VaultInfo},
     query::{self, QueryResult, SavedQuery},
+    settings,
     vault::{self, Vault},
 };
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+/// Passphrase held only in memory while Marknotes runs; never written to disk.
+struct BackupPassphrase(Arc<Mutex<Option<String>>>);
+
+impl BackupPassphrase {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(None)))
+    }
+
+    fn get(&self) -> Option<String> {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone().filter(|value| !value.is_empty()))
+    }
+
+    fn set(&self, value: String) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = Some(value);
+        }
+    }
+
+    fn clear(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = None;
+        }
+    }
+}
+
+fn effective_passphrase(state: &tauri::State<BackupPassphrase>, explicit: Option<String>) -> Option<String> {
+    let trimmed = explicit
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    trimmed.or_else(|| state.get())
+}
 
 fn parse_backup_mode(mode: &str) -> Result<BackupMode, String> {
     match mode {
@@ -40,10 +79,32 @@ fn ensure_default_vault() -> Result<VaultInfo, String> {
 }
 
 #[tauri::command]
-fn open_vault(path: String) -> Result<VaultInfo, String> {
-    let path = vault::normalize_vault_path(&path).map_err(|error| error.to_string())?;
+fn startup_vault() -> Result<VaultInfo, String> {
+    let path = settings::startup_path().map_err(|error| error.to_string())?;
     Vault::open(path)
         .and_then(|vault| vault.info())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn recent_vaults() -> Result<Vec<String>, String> {
+    settings::recent_vaults().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_vault(path: String) -> Result<VaultInfo, String> {
+    let path = vault::normalize_vault_path(&path).map_err(|error| error.to_string())?;
+    let info = Vault::open(&path)
+        .and_then(|vault| vault.info())
+        .map_err(|error| error.to_string())?;
+    settings::remember(&path).map_err(|error| error.to_string())?;
+    Ok(info)
+}
+
+#[tauri::command]
+fn export_vault(root: String, target: String) -> Result<ExportResult, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.export_to(Path::new(&target)))
         .map_err(|error| error.to_string())
 }
 
@@ -183,14 +244,97 @@ fn backup_status(root: String) -> Result<BackupStatus, String> {
 }
 
 #[tauri::command]
-fn backup_now(root: String, mode: String) -> Result<BackupResult, String> {
+fn backup_now(
+    root: String,
+    mode: String,
+    state: tauri::State<BackupPassphrase>,
+) -> Result<BackupResult, String> {
     let mode = parse_backup_mode(&mode)?;
-    backup::backup_now(Path::new(&root), mode).map_err(|error| error.to_string())
+    let passphrase = state.get();
+    backup::backup_now(Path::new(&root), mode, passphrase.as_deref())
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn restore_backup(archive: String, target: String) -> Result<String, String> {
-    backup::restore(Path::new(&archive), Path::new(&target)).map_err(|error| error.to_string())
+fn unlock_backup_passphrase(passphrase: String, state: tauri::State<BackupPassphrase>) -> Result<(), String> {
+    let trimmed = passphrase.trim();
+    if trimmed.is_empty() {
+        return Err("Passphrase cannot be empty".to_string());
+    }
+    state.set(trimmed.to_string());
+    Ok(())
+}
+
+#[tauri::command]
+fn lock_backup_passphrase(state: tauri::State<BackupPassphrase>) -> Result<(), String> {
+    state.clear();
+    Ok(())
+}
+
+#[tauri::command]
+fn backup_passphrase_status(state: tauri::State<BackupPassphrase>) -> Result<bool, String> {
+    Ok(state.get().is_some())
+}
+
+#[tauri::command]
+fn set_backup_encryption(
+    mode: String,
+    state: tauri::State<BackupPassphrase>,
+) -> Result<BackupSettings, String> {
+    let encryption = match mode.as_str() {
+        "identity" => BackupEncryption::Identity,
+        "passphrase" => BackupEncryption::Passphrase,
+        other => return Err(format!("Unknown encryption mode: {other}")),
+    };
+    if encryption == BackupEncryption::Passphrase && state.get().is_none() {
+        return Err("Enter a passphrase before switching to passphrase encryption".to_string());
+    }
+    backup::set_encryption(encryption).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn import_recovery_identity(identity: String) -> Result<BackupSettings, String> {
+    backup::import_identity(&identity).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn restore_backup(
+    archive: String,
+    target: String,
+    passphrase: Option<String>,
+    state: tauri::State<BackupPassphrase>,
+) -> Result<String, String> {
+    let passphrase = effective_passphrase(&state, passphrase);
+    let message = backup::restore(
+        Path::new(&archive),
+        Path::new(&target),
+        passphrase.as_deref(),
+    )
+    .map_err(|error| error.to_string())?;
+    if let Some(ref value) = passphrase {
+        state.set(value.clone());
+    }
+    Ok(message)
+}
+
+#[tauri::command]
+fn restore_latest_backup(
+    folder: String,
+    target: String,
+    passphrase: Option<String>,
+    state: tauri::State<BackupPassphrase>,
+) -> Result<String, String> {
+    let passphrase = effective_passphrase(&state, passphrase);
+    let message = backup::restore_latest(
+        Path::new(&folder),
+        Path::new(&target),
+        passphrase.as_deref(),
+    )
+    .map_err(|error| error.to_string())?;
+    if let Some(ref value) = passphrase {
+        state.set(value.clone());
+    }
+    Ok(message)
 }
 
 #[tauri::command]
@@ -224,6 +368,7 @@ fn delete_note(root: String, path: String) -> Result<(), String> {
 
 pub fn run() {
     tauri::Builder::default()
+        .manage(BackupPassphrase::new())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -231,7 +376,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             default_vault_path,
             ensure_default_vault,
+            startup_vault,
+            recent_vaults,
             open_vault,
+            export_vault,
             list_notes,
             list_folders,
             read_note,
@@ -250,7 +398,13 @@ pub fn run() {
             configure_backup,
             backup_status,
             backup_now,
+            unlock_backup_passphrase,
+            lock_backup_passphrase,
+            backup_passphrase_status,
+            set_backup_encryption,
+            import_recovery_identity,
             restore_backup,
+            restore_latest_backup,
             local_ai_status,
             configure_local_ai,
             local_ai_complete,
