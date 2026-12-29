@@ -8,6 +8,7 @@ import type {
   CanvasMeta,
   ExportResult,
   FolderMeta,
+  VaultCandidate,
   GraphData,
   LocalAiProvider,
   LocalAiStatus,
@@ -20,8 +21,9 @@ import type {
 
 export const api = {
   ensureDefaultVault: () => invoke<VaultInfo>('ensure_default_vault'),
-  startupVault: () => invoke<VaultInfo>('startup_vault'),
+  startupVault: () => invoke<VaultInfo | null>('startup_vault'),
   recentVaults: () => invoke<string[]>('recent_vaults'),
+  findVaults: () => invoke<VaultCandidate[]>('find_vaults'),
   openVault: (path: string) => invoke<VaultInfo>('open_vault', { path }),
   exportVault: (root: string, target: string) =>
     invoke<ExportResult>('export_vault', { root, target }),

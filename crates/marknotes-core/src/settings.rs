@@ -1,6 +1,6 @@
 use crate::{
     error::{CoreError, Result},
-    vault::{default_vault_path, normalize_vault_path},
+    vault::normalize_vault_path,
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
@@ -62,23 +62,20 @@ pub fn remember_in(path: &PathBuf, input: &str) -> Result<VaultSettings> {
     Ok(settings)
 }
 
-/// Returns the last opened vault if it still exists, otherwise the default vault.
-pub fn startup_path() -> Result<String> {
+/// Returns the last opened vault if it still exists, or `None` on first run.
+pub fn startup_path() -> Result<Option<String>> {
     startup_path_from(&settings_path()?)
 }
 
-pub fn startup_path_from(path: &PathBuf) -> Result<String> {
+pub fn startup_path_from(path: &PathBuf) -> Result<Option<String>> {
     let settings = load_from(path)?;
     for candidate_path in settings.last_vault.into_iter().chain(settings.recent) {
         let candidate = normalize_vault_path(&candidate_path)?;
         if PathBuf::from(&candidate).is_dir() {
-            return Ok(candidate);
+            return Ok(Some(candidate));
         }
     }
-    Ok(default_vault_path()
-        .map_err(|_| CoreError::InvalidVaultPath("Could not find default vault".to_string()))?
-        .to_string_lossy()
-        .to_string())
+    Ok(None)
 }
 
 /// Recent vaults that still exist on this device.
@@ -101,21 +98,45 @@ mod tests {
         fs::create_dir_all(base.join("Beta")).unwrap();
         let file = base.join("vaults.json");
 
+        assert_eq!(startup_path_from(&file).unwrap(), None);
         let first = remember_in(&file, &base.join("Alpha").to_string_lossy()).unwrap();
         assert_eq!(first.last_vault.as_deref(), Some(base.join("Alpha").to_string_lossy().as_ref()));
         remember_in(&file, &base.join("Beta\\").to_string_lossy()).unwrap();
         assert_eq!(
-            startup_path_from(&file).unwrap(),
-            base.join("Beta").to_string_lossy().to_string()
+            startup_path_from(&file).unwrap().as_deref(),
+            Some(base.join("Beta").to_string_lossy().as_ref())
         );
         assert_eq!(load_from(&file).unwrap().recent.len(), 2);
 
         fs::remove_dir_all(base.join("Beta")).unwrap();
         assert_eq!(
-            startup_path_from(&file).unwrap(),
-            base.join("Alpha").to_string_lossy().to_string()
+            startup_path_from(&file).unwrap().as_deref(),
+            Some(base.join("Alpha").to_string_lossy().as_ref())
         );
-        assert_eq!(recent_vaults().is_ok(), true);
+
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn reopens_the_same_vault_with_its_folders_and_notes_after_restart() {
+        let base = std::env::temp_dir().join(format!("marknotes-restart-{}", ulid::Ulid::generate()));
+        let vault_dir = base.join("My Vault");
+        let file = base.join("vaults.json");
+        fs::create_dir_all(vault_dir.join("Projects").join("2026")).unwrap();
+        fs::create_dir_all(vault_dir.join("Empty Folder")).unwrap();
+        fs::write(vault_dir.join("Home.md"), "# Home\n").unwrap();
+        fs::write(vault_dir.join("Projects").join("2026").join("Plan.md"), "# Plan\n").unwrap();
+
+        remember_in(&file, &vault_dir.to_string_lossy()).unwrap();
+        let reopened = startup_path_from(&file).unwrap().unwrap();
+        assert_eq!(reopened, vault_dir.to_string_lossy().to_string());
+
+        let vault = crate::Vault::open(&reopened).unwrap();
+        let folders: Vec<String> = vault.list_folders().unwrap().into_iter().map(|f| f.path).collect();
+        let notes: Vec<String> = vault.list_notes(None).unwrap().into_iter().map(|n| n.path).collect();
+        assert_eq!(folders, vec!["Empty Folder", "Projects", "Projects/2026"]);
+        assert_eq!(notes.len(), 2);
+        assert!(notes.contains(&"Projects/2026/Plan.md".to_string()));
 
         fs::remove_dir_all(base).unwrap();
     }

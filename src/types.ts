@@ -31,6 +31,14 @@ export interface ExportResult {
   folders: number;
 }
 
+export interface VaultCandidate {
+  path: string;
+  name: string;
+  noteCount: number;
+  folderCount: number;
+  hasObsidian: boolean;
+}
+
 export type GraphNodeKind = 'note' | 'folder';
 export type GraphEdgeKind = 'link' | 'contains' | 'sibling';
 

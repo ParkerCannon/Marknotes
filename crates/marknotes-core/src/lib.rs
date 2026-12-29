@@ -1,4 +1,5 @@
 pub mod backup;
+pub mod discovery;
 pub mod error;
 pub mod frontmatter;
 pub mod links;
@@ -9,6 +10,7 @@ pub mod settings;
 pub mod vault;
 
 pub use error::{CoreError, Result};
+pub use discovery::VaultCandidate;
 pub use model::{CanvasMeta, ExportResult, FolderMeta, Note, NoteMeta, VaultInfo};
 pub use vault::Vault;
 

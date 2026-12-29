@@ -1,5 +1,6 @@
 use marknotes_core::{
     backup::{self, BackupEncryption, BackupMode, BackupResult, BackupSettings, BackupStatus},
+    discovery::{self, VaultCandidate},
     links::GraphData,
     local_ai::{self, LocalAiProvider, LocalAiStatus},
     model::{CanvasMeta, ExportResult, FolderMeta, Note, NoteMeta, VaultInfo},
@@ -79,11 +80,18 @@ fn ensure_default_vault() -> Result<VaultInfo, String> {
 }
 
 #[tauri::command]
-fn startup_vault() -> Result<VaultInfo, String> {
-    let path = settings::startup_path().map_err(|error| error.to_string())?;
-    Vault::open(path)
+fn startup_vault() -> Result<Option<VaultInfo>, String> {
+    let Some(path) = settings::startup_path().map_err(|error| error.to_string())? else {
+        return Ok(None);
+    };
+    let info = Vault::open(&path)
         .and_then(|vault| vault.info())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    // Keep the active vault recorded even if the user never picks a folder manually.
+    if let Err(error) = settings::remember(&path) {
+        eprintln!("Could not remember startup vault: {error}");
+    }
+    Ok(Some(info))
 }
 
 #[tauri::command]
@@ -92,12 +100,19 @@ fn recent_vaults() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
+fn find_vaults() -> Result<Vec<VaultCandidate>, String> {
+    discovery::find_vaults().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn open_vault(path: String) -> Result<VaultInfo, String> {
     let path = vault::normalize_vault_path(&path).map_err(|error| error.to_string())?;
     let info = Vault::open(&path)
         .and_then(|vault| vault.info())
         .map_err(|error| error.to_string())?;
-    settings::remember(&path).map_err(|error| error.to_string())?;
+    if let Err(error) = settings::remember(&path) {
+        eprintln!("Could not remember vault: {error}");
+    }
     Ok(info)
 }
 
@@ -378,6 +393,7 @@ pub fn run() {
             ensure_default_vault,
             startup_vault,
             recent_vaults,
+            find_vaults,
             open_vault,
             export_vault,
             list_notes,

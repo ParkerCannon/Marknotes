@@ -5,6 +5,7 @@ import AssistantView from './AssistantView';
 import BackupView from './BackupView';
 import CanvasView from './CanvasView';
 import Editor from './Editor';
+import FindVaultDialog from './FindVaultDialog';
 import FolderTree from './FolderTree';
 import GraphView from './GraphView';
 import Preview from './Preview';
@@ -94,6 +95,8 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [recentVaults, setRecentVaults] = useState<string[]>([]);
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false);
+  const [firstRun, setFirstRun] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [colorBusy, setColorBusy] = useState(false);
   const [graphRevision, setGraphRevision] = useState(0);
@@ -220,6 +223,7 @@ export default function App() {
 
   const activateVault = useCallback(
     async (info: VaultInfo) => {
+      setFirstRun(false);
       vaultRef.current = info;
       setVault(info);
       setQuery('');
@@ -244,7 +248,10 @@ export default function App() {
     (async () => {
       try {
         const info = await api.startupVault();
-        if (!cancelled) await activateVault(info);
+        if (!cancelled) {
+          if (info) await activateVault(info);
+          else setFirstRun(true);
+        }
       } catch (error) {
         if (!cancelled) setStatus(`Startup failed: ${message(error)}`);
       }
@@ -363,6 +370,26 @@ export default function App() {
       } catch (error) {
         setStatus(`Could not open vault: ${message(error)}`);
       }
+    },
+    [activateVault, flushAll],
+  );
+
+  const useDefaultVault = useCallback(async () => {
+    try {
+      flushAll();
+      const fallback = await api.ensureDefaultVault();
+      const info = await api.openVault(fallback.path);
+      await activateVault(info);
+    } catch (error) {
+      setStatus(`Could not open default vault: ${message(error)}`);
+    }
+  }, [activateVault, flushAll]);
+
+  const selectVaultPath = useCallback(
+    async (path: string) => {
+      flushAll();
+      const info = await api.openVault(path);
+      await activateVault(info);
     },
     [activateVault, flushAll],
   );
@@ -707,6 +734,17 @@ export default function App() {
                 >
                   Open folder…
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="vault-menu-action"
+                  onClick={() => {
+                    setVaultMenuOpen(false);
+                    setFindOpen(true);
+                  }}
+                >
+                  Find notes…
+                </button>
               </div>
             )}
           </div>
@@ -717,7 +755,29 @@ export default function App() {
         )}
 
         <main className="editor-pane">
-          {view === 'graph' && vault ? (
+          {firstRun ? (
+            <div className="first-run">
+              <div className="first-run-card">
+                <div className="empty-mark">M</div>
+                <h1>Where are your notes?</h1>
+                <p>
+                  Marknotes keeps your plain <code>.md</code> files in a folder you own. Pick an existing
+                  folder, or search this device for notes you already have.
+                </p>
+                <div className="first-run-actions">
+                  <button className="button primary" onClick={() => setFindOpen(true)}>
+                    Find notes on this device
+                  </button>
+                  <button className="button subtle" onClick={() => void openFolder()}>
+                    Open folder…
+                  </button>
+                  <button className="button subtle" onClick={() => void useDefaultVault()}>
+                    Use Documents\Marknotes
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : view === 'graph' && vault ? (
             <GraphView
               root={vault.path}
               focus={activePath}
@@ -867,6 +927,12 @@ export default function App() {
       <button className="fab mobile-only" onClick={() => void newNote()} aria-label="Quick capture">
         +
       </button>
+      {findOpen && (
+        <FindVaultDialog
+          onClose={() => setFindOpen(false)}
+          onSelect={selectVaultPath}
+        />
+      )}
     </div>
   );
 }
