@@ -114,6 +114,10 @@ impl Vault {
     ) -> Result<GraphData> {
         let metas = self.list_notes(None)?;
         let folders = self.list_folders()?;
+        let folder_colors: HashMap<String, String> = folders
+            .iter()
+            .filter_map(|folder| folder.color.as_ref().map(|color| (folder.path.clone(), color.clone())))
+            .collect();
         let folder_paths: HashSet<&str> = folders.iter().map(|folder| folder.path.as_str()).collect();
         let mut notes = HashMap::<String, (NoteMeta, String)>::new();
         let mut aliases = HashMap::<String, String>::new();
@@ -312,7 +316,7 @@ impl Vault {
                     path: folder.path.clone(),
                     title: folder.name.clone(),
                     kind: NODE_FOLDER.to_string(),
-                    color: None,
+                    color: folder_colors.get(&folder.path).cloned(),
                     degree: contains_count.get(path).copied().unwrap_or(0),
                 });
             }

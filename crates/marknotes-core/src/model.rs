@@ -33,6 +33,33 @@ pub struct FolderMeta {
     pub path: String,
     pub name: String,
     pub parent: Option<String>,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveResult {
+    pub from: String,
+    pub to: String,
+    pub moved_notes: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsolidatedSource {
+    pub source: String,
+    pub target: String,
+    pub notes: usize,
+    pub folders: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsolidateResult {
+    pub main_vault: String,
+    pub sources: Vec<ConsolidatedSource>,
+    pub moved_notes: usize,
+    pub moved_folders: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -25,6 +25,14 @@ pub enum BackupMode {
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub enum BackupKind {
+    #[default]
+    Plain,
+    Encrypted,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub enum BackupEncryption {
     #[default]
     Identity,
@@ -37,6 +45,7 @@ pub struct BackupSettings {
     pub enabled: bool,
     pub folder: String,
     pub mode: BackupMode,
+    pub kind: BackupKind,
     pub encryption: BackupEncryption,
     pub identity: String,
     pub recipient: String,
@@ -55,6 +64,7 @@ impl Default for BackupSettings {
             enabled: false,
             folder: String::new(),
             mode: BackupMode::Daily,
+            kind: BackupKind::Plain,
             encryption: BackupEncryption::Identity,
             identity: identity.to_string().expose_secret().to_string(),
             recipient,
@@ -72,6 +82,7 @@ pub struct BackupStatus {
     pub enabled: bool,
     pub folder: String,
     pub mode: BackupMode,
+    pub kind: BackupKind,
     pub encryption: BackupEncryption,
     pub recipient: String,
     pub last_snapshot: Option<String>,
@@ -125,6 +136,14 @@ pub fn backup_now(root: &Path, mode: BackupMode, passphrase: Option<&str>) -> Re
     backup_now_with(root, &settings_path()?, mode, passphrase)
 }
 
+pub fn set_backup_kind(kind: BackupKind) -> Result<BackupSettings> {
+    let path = settings_path()?;
+    let mut settings = load_settings_from(&path)?;
+    settings.kind = kind;
+    save_settings_to(&path, &settings)?;
+    Ok(settings)
+}
+
 pub fn set_encryption(encryption: BackupEncryption) -> Result<BackupSettings> {
     let path = settings_path()?;
     let mut settings = load_settings_from(&path)?;
@@ -151,6 +170,10 @@ pub fn import_identity_in(path: &Path, identity: &str) -> Result<BackupSettings>
 
 pub fn restore(archive: &Path, target: &Path, passphrase: Option<&str>) -> Result<String> {
     restore_with(&settings_path()?, archive, target, passphrase)
+}
+
+pub fn restore_plain(folder: &Path, target: &Path) -> Result<String> {
+    restore_plain_with(&plain_mirror_for(folder), target, &settings_path()?)
 }
 
 pub fn restore_latest(
@@ -204,6 +227,7 @@ fn status_with(root: &Path, path: &Path) -> Result<BackupStatus> {
         enabled: settings.enabled,
         folder: settings.folder,
         mode: settings.mode,
+        kind: settings.kind,
         encryption: settings.encryption,
         recipient: settings.recipient,
         last_snapshot: settings.last_snapshot,
@@ -229,6 +253,9 @@ fn backup_now_with(
             message: "Choose a backup folder first".to_string(),
             pending_changes: 0,
         });
+    }
+    if settings.kind == BackupKind::Plain {
+        return sync_plain_mirror(root, path, mode);
     }
     if settings.encryption == BackupEncryption::Passphrase
         && passphrase.filter(|value| !value.is_empty()).is_none()
@@ -353,6 +380,188 @@ fn ensure_empty_target(target: &Path) -> Result<()> {
     Ok(())
 }
 
+fn plain_mirror_for(folder: &Path) -> PathBuf {
+    let nested = folder.join("Marknotes Vault");
+    if nested.is_dir() {
+        nested
+    } else {
+        folder.to_path_buf()
+    }
+}
+
+fn sync_plain_mirror(root: &Path, settings_path: &Path, mode: BackupMode) -> Result<BackupResult> {
+    let mut settings = load_settings_from(settings_path)?;
+    let mirror = PathBuf::from(&settings.folder).join("Marknotes Vault");
+    fs::create_dir_all(&mirror)?;
+    let files = collect_files(root)?;
+    let dirs = collect_dirs(root)?;
+    let current = file_hashes(root, &files)?;
+    let current_dirs = relative_dirs(root, &dirs)?;
+    let previous_dirs: HashSet<String> = settings.dirs.iter().cloned().collect();
+
+    let changed_files: Vec<&PathBuf> = files
+        .iter()
+        .filter(|file| {
+            relative_path(root, file)
+                .map(|rel| settings.hashes.get(&rel) != current.get(&rel))
+                .unwrap_or(false)
+        })
+        .collect();
+    let added_dirs: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|dir| {
+            relative_path(root, dir)
+                .map(|rel| !previous_dirs.contains(&rel))
+                .unwrap_or(false)
+        })
+        .cloned()
+        .collect();
+    let mut deletes: Vec<String> = settings
+        .hashes
+        .keys()
+        .filter(|old| !current.contains_key(*old))
+        .cloned()
+        .collect();
+    for old in &previous_dirs {
+        if !current_dirs.contains(old) {
+            deletes.push(old.clone());
+        }
+    }
+    let pending = changed_files.len() + added_dirs.len() + deletes.len();
+
+    let today_marker = format!("-{}T", Local::now().format("%Y-%m-%d"));
+    let already_daily = settings
+        .last_snapshot
+        .as_deref()
+        .is_some_and(|name| name.contains(&today_marker));
+    if mode == BackupMode::Daily && already_daily {
+        return Ok(BackupResult {
+            created: false,
+            kind: "snapshot".to_string(),
+            path: mirror.to_string_lossy().to_string(),
+            message: "Daily backup already exists".to_string(),
+            pending_changes: pending,
+        });
+    }
+    if pending == 0 && settings.last_snapshot.is_some() {
+        return Ok(BackupResult {
+            created: false,
+            kind: "batch".to_string(),
+            path: mirror.to_string_lossy().to_string(),
+            message: "No changes to back up".to_string(),
+            pending_changes: 0,
+        });
+    }
+
+    if mode == BackupMode::Daily {
+        for dir in &dirs {
+            fs::create_dir_all(mirror.join(relative_path(root, dir)?))?;
+        }
+        for file in &files {
+            let destination = mirror.join(relative_path(root, file)?);
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(file, &destination)?;
+        }
+        prune_mirror(&mirror, &current, &current_dirs)?;
+        settings.last_snapshot = Some(timestamp());
+        settings.last_batch = None;
+    } else {
+        for dir in &added_dirs {
+            fs::create_dir_all(mirror.join(relative_path(root, dir)?))?;
+        }
+        for file in changed_files {
+            let destination = mirror.join(relative_path(root, file)?);
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(file, &destination)?;
+        }
+        for relative in &deletes {
+            let path = mirror.join(relative);
+            if path.is_file() {
+                fs::remove_file(path)?;
+            } else if path.is_dir() {
+                let _ = fs::remove_dir(path);
+            }
+        }
+        settings.last_batch = Some(timestamp());
+    }
+    settings.hashes = current;
+    settings.dirs = sorted_dirs(&current_dirs);
+    save_settings_to(settings_path, &settings)?;
+
+    Ok(BackupResult {
+        created: true,
+        kind: if mode == BackupMode::Daily { "snapshot" } else { "batch" }.to_string(),
+        path: mirror.to_string_lossy().to_string(),
+        message: "Plain backup updated".to_string(),
+        pending_changes: 0,
+    })
+}
+
+fn prune_mirror(
+    mirror: &Path,
+    current: &HashMap<String, String>,
+    current_dirs: &HashSet<String>,
+) -> Result<()> {
+    for entry in WalkDir::new(mirror)
+        .min_depth(1)
+        .contents_first(true)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+    {
+        let Ok(relative) = entry.path().strip_prefix(mirror) else {
+            continue;
+        };
+        let key = relative.to_string_lossy().replace('\\', "/");
+        if entry.file_type().is_file() && !current.contains_key(&key) {
+            fs::remove_file(entry.path())?;
+        } else if entry.file_type().is_dir() && !current_dirs.contains(&key) {
+            let _ = fs::remove_dir(entry.path());
+        }
+    }
+    Ok(())
+}
+
+fn restore_plain_with(mirror: &Path, target: &Path, settings_path: &Path) -> Result<String> {
+    let mut settings = load_settings_from(settings_path)?;
+    ensure_empty_target(target)?;
+    for entry in WalkDir::new(mirror)
+        .min_depth(1)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+    {
+        let Ok(relative) = entry.path().strip_prefix(mirror) else {
+            continue;
+        };
+        let destination = target.join(relative);
+        if entry.file_type().is_dir() {
+            fs::create_dir_all(&destination)?;
+        } else if entry.file_type().is_file() {
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(entry.path(), &destination)?;
+        }
+    }
+    let files = collect_files(target)?;
+    let dirs = collect_dirs(target)?;
+    settings.hashes = file_hashes(target, &files)?;
+    settings.dirs = sorted_dirs(&relative_dirs(target, &dirs)?);
+    settings.folder = mirror
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| mirror.to_string_lossy().to_string());
+    settings.last_snapshot = Some(timestamp());
+    settings.last_batch = None;
+    save_settings_to(settings_path, &settings)?;
+    Ok(format!("Restored plain backup from {}", mirror.display()))
+}
+
 fn restore_with(
     settings_path: &Path,
     archive: &Path,
@@ -399,12 +608,16 @@ fn restore_latest_with(
     }
     snapshots.sort();
     batches.sort();
-    let snapshot = snapshots.pop().ok_or_else(|| {
-        CoreError::Backup(format!(
-            "No snapshot found in {}",
+    let Some(snapshot) = snapshots.pop() else {
+        let mirror = plain_mirror_for(backup_folder);
+        if mirror.is_dir() {
+            return restore_plain_with(&mirror, target, settings_path);
+        }
+        return Err(CoreError::Backup(format!(
+            "No backup found in {}",
             backup_folder.display()
-        ))
-    })?;
+        )));
+    };
     let later_batches: Vec<String> = batches
         .into_iter()
         .filter(|name| archive_timestamp(name) > archive_timestamp(&snapshot))
@@ -783,7 +996,7 @@ mod tests {
         fs::write(vault.join("old.md"), "# Old\n").unwrap();
         fs::write(vault.join("Removed Folder").join("gone.md"), "# Gone\n").unwrap();
 
-        let configured = configure_with(
+        configure_with(
             &vault,
             &settings_file,
             backups.to_string_lossy().to_string(),
@@ -791,6 +1004,9 @@ mod tests {
             BackupMode::Continuous,
         )
         .unwrap();
+        let mut configured = load_settings_from(&settings_file).unwrap();
+        configured.kind = BackupKind::Encrypted;
+        save_settings_to(&settings_file, &configured).unwrap();
         let snapshot = backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap();
         assert!(snapshot.created);
         let snapshot_path = PathBuf::from(&configured.folder).join(snapshot.path);
@@ -839,6 +1055,9 @@ mod tests {
             BackupMode::Continuous,
         )
         .unwrap();
+        let mut configured = load_settings_from(&settings_file).unwrap();
+        configured.kind = BackupKind::Encrypted;
+        save_settings_to(&settings_file, &configured).unwrap();
         let snapshot = backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap();
         assert!(snapshot.created);
         // Force distinct timestamped batch names.
@@ -871,6 +1090,50 @@ mod tests {
     }
 
     #[test]
+    fn plain_mirror_backup_keeps_folder_structure_and_restores_latest() {
+        let base = temp_dir("plain-mirror");
+        let vault = base.join("vault");
+        let backups = base.join("backups");
+        let restore = base.join("restore");
+        let settings_file = base.join("backup.json");
+        fs::create_dir_all(vault.join("Projects").join("Empty")).unwrap();
+        fs::write(vault.join("Home.md"), "# Home\n").unwrap();
+        fs::write(vault.join("Projects").join("Plan.md"), "# Plan\n").unwrap();
+        fs::write(vault.join("marknotes.json"), "{\"folderColors\":{\"Projects\":\"#4f6f52\"}}").unwrap();
+
+        configure_with(
+            &vault,
+            &settings_file,
+            backups.to_string_lossy().to_string(),
+            true,
+            BackupMode::Continuous,
+        )
+        .unwrap();
+        let first = backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap();
+        assert!(first.created);
+        let mirror = backups.join("Marknotes Vault");
+        assert!(mirror.join("Projects/Empty").is_dir());
+        assert_eq!(fs::read_to_string(mirror.join("marknotes.json")).unwrap().contains("#4f6f52"), true);
+
+        fs::remove_file(vault.join("Home.md")).unwrap();
+        fs::create_dir_all(vault.join("New Empty")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = backup_now_with(&vault, &settings_file, BackupMode::Continuous, None).unwrap();
+        assert!(second.created);
+        assert!(!mirror.join("Home.md").exists());
+        assert!(mirror.join("New Empty").is_dir());
+
+        let message = restore_latest_with(&settings_file, &backups, &restore, None).unwrap();
+        assert!(message.contains("Restored plain backup"));
+        assert!(restore.join("Projects/Empty").is_dir());
+        assert!(restore.join("New Empty").is_dir());
+        assert!(!restore.join("Home.md").exists());
+        assert_eq!(pending_changes(&restore, &load_settings_from(&settings_file).unwrap()).unwrap(), 0);
+
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn passphrase_mode_restores_on_a_fresh_device() {
         let base = temp_dir("passphrase");
         let vault = base.join("vault");
@@ -890,6 +1153,7 @@ mod tests {
         )
         .unwrap();
         let mut settings = load_settings_from(&settings_file).unwrap();
+        settings.kind = BackupKind::Encrypted;
         settings.encryption = BackupEncryption::Passphrase;
         save_settings_to(&settings_file, &settings).unwrap();
         assert!(backup_now_with(&vault, &settings_file, BackupMode::Daily, None).is_err());
@@ -921,6 +1185,9 @@ mod tests {
             BackupMode::Daily,
         )
         .unwrap();
+        let mut settings = load_settings_from(&settings_file).unwrap();
+        settings.kind = BackupKind::Encrypted;
+        save_settings_to(&settings_file, &settings).unwrap();
 
         let first = backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap();
         assert!(first.created);

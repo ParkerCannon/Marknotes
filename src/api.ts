@@ -5,9 +5,12 @@ import type {
   BackupSettings,
   BackupStatus,
   BackupEncryption,
+  BackupKind,
   CanvasMeta,
+  ConsolidateResult,
   ExportResult,
   FolderMeta,
+  MoveResult,
   VaultCandidate,
   GraphData,
   LocalAiProvider,
@@ -17,6 +20,7 @@ import type {
   QueryResult,
   SavedQuery,
   VaultInfo,
+  WorkspaceState,
 } from './types';
 
 export const api = {
@@ -27,6 +31,14 @@ export const api = {
   openVault: (path: string) => invoke<VaultInfo>('open_vault', { path }),
   exportVault: (root: string, target: string) =>
     invoke<ExportResult>('export_vault', { root, target }),
+  moveFolder: (root: string, from: string, toParent: string | null) =>
+    invoke<MoveResult>('move_folder', { root, from, toParent }),
+  setFolderColor: (root: string, folder: string, color: string | null) =>
+    invoke<FolderMeta>('set_folder_color', { root, folder, color }),
+  consolidateFolders: (root: string, sources: string[]) =>
+    invoke<ConsolidateResult>('consolidate_folders', { root, sources }),
+  loadWorkspace: (vaultPath: string) => invoke<WorkspaceState | null>('load_workspace', { vaultPath }),
+  saveWorkspace: (state: WorkspaceState) => invoke<void>('save_workspace', { state }),
   listNotes: (root: string, query?: string) =>
     invoke<NoteMeta[]>('list_notes', { root, query: query ?? null }),
   listFolders: (root: string) => invoke<FolderMeta[]>('list_folders', { root }),
@@ -60,6 +72,8 @@ export const api = {
     invoke<void>('unlock_backup_passphrase', { passphrase }),
   lockBackupPassphrase: () => invoke<void>('lock_backup_passphrase'),
   backupPassphraseStatus: () => invoke<boolean>('backup_passphrase_status'),
+  setBackupKind: (kind: BackupKind) =>
+    invoke<BackupSettings>('set_backup_kind', { kind }),
   setBackupEncryption: (mode: BackupEncryption) =>
     invoke<BackupSettings>('set_backup_encryption', { mode }),
   importRecoveryIdentity: (identity: string) =>

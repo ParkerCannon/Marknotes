@@ -23,6 +23,27 @@ export interface FolderMeta {
   path: string;
   name: string;
   parent: string | null;
+  color: string | null;
+}
+
+export interface MoveResult {
+  from: string;
+  to: string;
+  movedNotes: number;
+}
+
+export interface ConsolidatedSource {
+  source: string;
+  target: string;
+  notes: number;
+  folders: number;
+}
+
+export interface ConsolidateResult {
+  mainVault: string;
+  sources: ConsolidatedSource[];
+  movedNotes: number;
+  movedFolders: number;
 }
 
 export interface ExportResult {
@@ -145,12 +166,14 @@ export interface SavedQuery {
 }
 
 export type BackupMode = 'daily' | 'continuous';
+export type BackupKind = 'plain' | 'encrypted';
 export type BackupEncryption = 'identity' | 'passphrase';
 
 export interface BackupSettings {
   enabled: boolean;
   folder: string;
   mode: BackupMode;
+  kind: BackupKind;
   encryption: BackupEncryption;
   identity: string;
   recipient: string;
@@ -162,6 +185,7 @@ export interface BackupStatus {
   enabled: boolean;
   folder: string;
   mode: BackupMode;
+  kind: BackupKind;
   encryption: BackupEncryption;
   recipient: string;
   lastSnapshot: string | null;
@@ -177,6 +201,29 @@ export interface BackupResult {
   path: string;
   message: string;
   pendingChanges: number;
+}
+
+export type TabKind = 'note' | 'graph' | 'canvas' | 'query' | 'backup' | 'assistant';
+
+export interface WorkspaceTab {
+  id: string;
+  kind: TabKind;
+  path: string | null;
+  color: string | null;
+  pinned: boolean;
+}
+
+export interface WorkspacePane {
+  id: string;
+  tabs: WorkspaceTab[];
+  activeTabId: string | null;
+}
+
+export interface WorkspaceState {
+  vaultPath: string;
+  panes: WorkspacePane[];
+  activePaneId: string;
+  splitRatio: number;
 }
 
 export type LocalAiProvider = 'ollama' | 'llamaCpp';

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { api } from './api';
-import type { BackupEncryption, BackupMode, BackupSettings, BackupStatus, VaultInfo } from './types';
+import type { BackupEncryption, BackupKind, BackupMode, BackupSettings, BackupStatus, VaultInfo } from './types';
 
 interface BackupViewProps {
   root: string;
@@ -73,7 +73,7 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
       const selected = await open({
         directory: true,
         multiple: false,
-        title: 'Choose encrypted backup folder',
+        title: 'Choose backup folder',
       });
       if (typeof selected !== 'string') return;
       await apply({ folder: selected, enabled: true });
@@ -137,6 +137,20 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
     }
   };
 
+  const changeKind = async (kind: BackupKind) => {
+    setBusy(true);
+    try {
+      const current = await api.setBackupKind(kind);
+      setSettings(current);
+      onStatus(kind === 'plain' ? 'Plain folder backups enabled' : 'Encrypted backups enabled');
+      setStatus(await api.backupStatus(root));
+    } catch (error) {
+      onStatus(`Could not change backup type: ${message(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const changeEncryption = async (encryption: BackupEncryption) => {
     setBusy(true);
     try {
@@ -147,7 +161,6 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
           ? 'New backups use your passphrase'
           : 'New backups use the recovery identity',
       );
-      setStatus(await api.backupStatus(root));
     } catch (error) {
       onStatus(`Could not change encryption: ${message(error)}`);
     } finally {
@@ -174,15 +187,15 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
 
   const restorePassphraseValue = () => restorePassphrase.trim() || null;
 
-  const restore = async () => {
+  const restoreArchive = async () => {
     try {
-      const archive = await open({
+      const chosen = await open({
         multiple: false,
         directory: false,
         filters: [{ name: 'Encrypted Marknotes backup', extensions: ['age'] }],
-        title: 'Choose encrypted backup',
+        title: 'Choose encrypted backup archive',
       });
-      if (typeof archive !== 'string') return;
+      if (typeof chosen !== 'string') return;
       const target = await open({
         directory: true,
         multiple: false,
@@ -191,7 +204,7 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
       if (typeof target !== 'string') return;
       if (!window.confirm(`Restore into ${target}? The folder must be empty.`)) return;
       setBusy(true);
-      const result = await api.restoreBackup(archive, target, restorePassphraseValue());
+      const result = await api.restoreBackup(chosen, target, restorePassphraseValue());
       onStatus(result);
       if (window.confirm(`${result}. Open the restored vault now?`)) {
         onVaultOpened(await api.openVault(target));
@@ -208,7 +221,7 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
       const chosen = await open({
         directory: true,
         multiple: false,
-        title: 'Choose the folder containing encrypted backups',
+        title: 'Choose the folder containing backups',
       });
       if (typeof chosen !== 'string') return;
       const target = await open({
@@ -217,7 +230,7 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
         title: 'Choose an empty restore folder',
       });
       if (typeof target !== 'string') return;
-      if (!window.confirm(`Restore the latest backup set into ${target}? The folder must be empty.`)) return;
+      if (!window.confirm(`Restore the latest backup into ${target}? The folder must be empty.`)) return;
       setBusy(true);
       const result = await api.restoreLatestBackup(chosen, target, restorePassphraseValue());
       onStatus(result);
@@ -241,6 +254,8 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
     }
   };
 
+  const encrypted = settings?.kind === 'encrypted';
+
   return (
     <div className="backup-view">
       <div className="view-toolbar">
@@ -250,16 +265,13 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
         <button className="button subtle" onClick={() => void exportCopy()} disabled={busy}>
           Export vault copy
         </button>
-        <button className="button subtle" onClick={() => void restore()} disabled={busy}>
-          Restore…
-        </button>
         <button className="button subtle" onClick={() => void restoreLatest()} disabled={busy}>
-          Restore latest…
+          Restore from folder…
         </button>
         <button className="button subtle" onClick={() => void load().catch((error: unknown) => onStatus(message(error)))} disabled={busy}>
           Refresh
         </button>
-        <span className="toolbar-note">Encrypted locally · stored in a folder you choose</span>
+        <span className="toolbar-note">Plain folder copy · optional encryption</span>
       </div>
 
       <div className="backup-body">
@@ -269,7 +281,7 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
             <span>Local files</span>
           </div>
           <p className="backup-intro">
-            Your notes are plain <code>.md</code> files in this folder:
+            Your notes are plain <code>.md</code> files in this folder, including their full folder structure:
           </p>
           <div className="backup-row">
             <div>
@@ -284,24 +296,21 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
             </div>
           </div>
           <p className="backup-intro">
-            To move to another device, use <strong>Export vault copy</strong> for a plain folder you can open anywhere,
-            or point <strong>Restore latest…</strong> at your encrypted backup folder.
+            A plain backup keeps a readable copy of your vault in a folder you choose — no password or key to manage.
+            Use <strong>Export vault copy</strong> for a one-time portable copy, or move to another device by copying the vault folder itself.
           </p>
         </section>
 
         <section className="backup-card">
           <div className="backup-card-head">
-            <h2>Encrypted backups</h2>
-            <span>Age · zstd</span>
+            <h2>Plain folder backup</h2>
+            <span>No password needed</span>
           </div>
-          <p className="backup-intro">
-            Backups are written outside the vault as encrypted archives. Empty folders are included.
-          </p>
 
           <div className="backup-row">
             <div>
               <strong>Backup folder</strong>
-              <small>A cloud-synced folder works well.</small>
+              <small>A cloud-synced folder works well; files stay readable.</small>
             </div>
             <div className="backup-row-actions">
               <code title={folder}>{folder || 'Not chosen'}</code>
@@ -314,7 +323,7 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
           <label className="backup-row">
             <div>
               <strong>Enabled</strong>
-              <small>Create a daily snapshot automatically.</small>
+              <small>Keep the backup folder up to date automatically.</small>
             </div>
             <input
               type="checkbox"
@@ -327,118 +336,158 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
           <label className="backup-row">
             <div>
               <strong>Mode</strong>
-              <small>Continuous adds encrypted batches after edits.</small>
+              <small>Daily once per day, or continuous after edits.</small>
             </div>
             <select
               value={mode}
               onChange={(event) => void apply({ mode: event.target.value as BackupMode })}
               disabled={busy}
             >
-              <option value="daily">Daily snapshot</option>
-              <option value="continuous">Daily + continuous batches</option>
+              <option value="daily">Daily backup</option>
+              <option value="continuous">Daily + continuous updates</option>
             </select>
           </label>
 
-          <label className="backup-row">
-            <div>
-              <strong>Encryption</strong>
-              <small>Passphrases work on any device without copying a key.</small>
-            </div>
-            <select
-              value={settings?.encryption ?? 'identity'}
-              onChange={(event) => void changeEncryption(event.target.value as BackupEncryption)}
-              disabled={busy}
-            >
-              <option value="identity">Recovery identity</option>
-              <option value="passphrase">Passphrase</option>
-            </select>
-          </label>
-
-          <div className="backup-row backup-passphrase-row">
-            <div>
-              <strong>{passphraseUnlocked ? 'Passphrase unlocked' : 'Unlock passphrase'}</strong>
-              <small>
-                {passphraseUnlocked
-                  ? 'Kept in memory until Marknotes closes; never saved to disk.'
-                  : 'Required for passphrase-encrypted backups and auto backups.'}
-              </small>
-            </div>
-            <div className="backup-row-actions">
-              {passphraseUnlocked ? (
-                <button className="button subtle" onClick={() => void lockPassphrase()} disabled={busy}>
-                  Lock
-                </button>
-              ) : (
-                <>
-                  <input
-                    type="password"
-                    className="backup-input"
-                    value={passphraseInput}
-                    onChange={(event) => setPassphraseInput(event.target.value)}
-                    placeholder="Enter passphrase"
-                    aria-label="Backup passphrase"
-                  />
-                  <button
-                    className="button subtle"
-                    onClick={() => void unlockPassphrase()}
-                    disabled={busy || !passphraseInput}
-                  >
-                    Unlock
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {settings && (
-            <div className="backup-keys">
+          <details className="backup-advanced">
+            <summary>Advanced encryption (optional)</summary>
+            <p className="backup-intro">
+              Encrypt archives with age if you want protection beyond a plain local copy. Requires a recovery key or passphrase when restoring on another device.
+            </p>
+            <label className="backup-row">
               <div>
-                <small>Recipient (safe to share)</small>
-                <code title={settings.recipient}>{settings.recipient}</code>
-                <button className="link-button" onClick={() => void copy(settings.recipient, 'Recipient')}>
-                  Copy recipient
-                </button>
+                <strong>Backup type</strong>
+                <small>Plain folder copy or encrypted archives.</small>
               </div>
-              <div>
-                <small>Recovery identity (keep secret)</small>
-                <code>{settings.identity.slice(0, 24)}…</code>
-                <button
-                  className="link-button danger"
-                  onClick={() => {
-                    if (window.confirm('Copy the secret recovery identity? Store it securely.')) {
-                      void copy(settings.identity, 'Recovery identity');
-                    }
-                  }}
-                >
-                  Copy recovery key
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="backup-row backup-import-row">
-            <div>
-              <strong>Import recovery key</strong>
-              <small>Paste a copied identity to decrypt backups on this device.</small>
-            </div>
-            <div className="backup-row-actions">
-              <input
-                type="password"
-                className="backup-input"
-                value={identityInput}
-                onChange={(event) => setIdentityInput(event.target.value)}
-                placeholder="AGE-SECRET-KEY-1…"
-                aria-label="Recovery identity"
-              />
-              <button
-                className="button subtle"
-                onClick={() => void importIdentity()}
-                disabled={busy || !identityInput.trim()}
+              <select
+                value={settings?.kind ?? 'plain'}
+                onChange={(event) => void changeKind(event.target.value as BackupKind)}
+                disabled={busy}
               >
-                Import
-              </button>
-            </div>
-          </div>
+                <option value="plain">Plain folder</option>
+                <option value="encrypted">Encrypted archive</option>
+              </select>
+            </label>
+
+            {encrypted && (
+              <>
+                <label className="backup-row">
+                  <div>
+                    <strong>Encryption</strong>
+                    <small>Passphrases work on any device without copying a key.</small>
+                  </div>
+                  <select
+                    value={settings?.encryption ?? 'identity'}
+                    onChange={(event) => void changeEncryption(event.target.value as BackupEncryption)}
+                    disabled={busy}
+                  >
+                    <option value="identity">Recovery identity</option>
+                    <option value="passphrase">Passphrase</option>
+                  </select>
+                </label>
+
+                <div className="backup-row backup-passphrase-row">
+                  <div>
+                    <strong>{passphraseUnlocked ? 'Passphrase unlocked' : 'Unlock passphrase'}</strong>
+                    <small>
+                      {passphraseUnlocked
+                        ? 'Kept in memory until Marknotes closes; never saved to disk.'
+                        : 'Required for passphrase-encrypted backups and auto backups.'}
+                    </small>
+                  </div>
+                  <div className="backup-row-actions">
+                    {passphraseUnlocked ? (
+                      <button className="button subtle" onClick={() => void lockPassphrase()} disabled={busy}>
+                        Lock
+                      </button>
+                    ) : (
+                      <>
+                        <input
+                          type="password"
+                          className="backup-input"
+                          value={passphraseInput}
+                          onChange={(event) => setPassphraseInput(event.target.value)}
+                          placeholder="Enter passphrase"
+                          aria-label="Backup passphrase"
+                        />
+                        <button
+                          className="button subtle"
+                          onClick={() => void unlockPassphrase()}
+                          disabled={busy || !passphraseInput}
+                        >
+                          Unlock
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {settings && (
+                  <div className="backup-keys">
+                    <div>
+                      <small>Recipient (safe to share)</small>
+                      <code title={settings.recipient}>{settings.recipient}</code>
+                      <button className="link-button" onClick={() => void copy(settings.recipient, 'Recipient')}>
+                        Copy recipient
+                      </button>
+                    </div>
+                    <div>
+                      <small>Recovery identity (keep secret)</small>
+                      <code>{settings.identity.slice(0, 24)}…</code>
+                      <button
+                        className="link-button danger"
+                        onClick={() => {
+                          if (window.confirm('Copy the secret recovery identity? Store it securely.')) {
+                            void copy(settings.identity, 'Recovery identity');
+                          }
+                        }}
+                      >
+                        Copy recovery key
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="backup-row backup-import-row">
+                  <div>
+                    <strong>Restore single archive</strong>
+                    <small>Choose one <code>.age</code> file to restore.</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="button subtle"
+                    onClick={() => void restoreArchive()}
+                    disabled={busy}
+                  >
+                    Restore archive…
+                  </button>
+                </div>
+
+                <div className="backup-row backup-import-row">
+                  <div>
+                    <strong>Import recovery key</strong>
+                    <small>Paste a copied identity to decrypt backups on this device.</small>
+                  </div>
+                  <div className="backup-row-actions">
+                    <input
+                      type="password"
+                      className="backup-input"
+                      value={identityInput}
+                      onChange={(event) => setIdentityInput(event.target.value)}
+                      placeholder="AGE-SECRET-KEY-1…"
+                      aria-label="Recovery identity"
+                    />
+                    <button
+                      className="button subtle"
+                      onClick={() => void importIdentity()}
+                      disabled={busy || !identityInput.trim()}
+                    >
+                      Import
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </details>
         </section>
 
         <section className="backup-card">
@@ -449,7 +498,7 @@ export default function BackupView({ root, onStatus, onVaultOpened }: BackupView
           <label className="backup-row">
             <div>
               <strong>Passphrase for restore</strong>
-              <small>Leave blank to use the passphrase unlocked above.</small>
+              <small>Only needed for passphrase-encrypted archives.</small>
             </div>
             <input
               type="password"

@@ -308,9 +308,10 @@ export default function GraphView({ root, focus, theme, revision = 0, onOpenNote
           const size = folderSize(node, scale);
           const half = size / 2;
           const radius = Math.max(2, size * 0.22);
+          const folderColor = isNoteColor(node.color) ? normalizeNoteColor(node.color) : null;
           context.beginPath();
           context.roundRect(screen.x - half, screen.y - half, size, size, radius);
-          context.fillStyle = isHover ? colors.folderStrong : colors.folder;
+          context.fillStyle = folderColor ?? (isHover ? colors.folderStrong : colors.folder);
           context.fill();
           context.strokeStyle = isHover ? colors.nodeHover : colors.nodeRing;
           context.lineWidth = isHover ? 2.5 : 2;
@@ -406,7 +407,10 @@ export default function GraphView({ root, focus, theme, revision = 0, onOpenNote
     draw();
     redraw.current = draw;
     frame = requestAnimationFrame(tick);
-    const observer = new ResizeObserver(draw);
+    const observer = new ResizeObserver(() => {
+      resize();
+      draw();
+    });
     observer.observe(canvas);
 
     return () => {

@@ -1,12 +1,13 @@
 use marknotes_core::{
-    backup::{self, BackupEncryption, BackupMode, BackupResult, BackupSettings, BackupStatus},
+    backup::{self, BackupEncryption, BackupKind, BackupMode, BackupResult, BackupSettings, BackupStatus},
     discovery::{self, VaultCandidate},
     links::GraphData,
     local_ai::{self, LocalAiProvider, LocalAiStatus},
-    model::{CanvasMeta, ExportResult, FolderMeta, Note, NoteMeta, VaultInfo},
+    model::{CanvasMeta, ConsolidateResult, ExportResult, FolderMeta, MoveResult, Note, NoteMeta, VaultInfo},
     query::{self, QueryResult, SavedQuery},
     settings,
     vault::{self, Vault},
+    workspace::{self, WorkspaceState},
 };
 use std::{
     path::Path,
@@ -114,6 +115,41 @@ fn open_vault(path: String) -> Result<VaultInfo, String> {
         eprintln!("Could not remember vault: {error}");
     }
     Ok(info)
+}
+
+#[tauri::command]
+fn move_folder(root: String, from: String, to_parent: Option<String>) -> Result<MoveResult, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.move_folder(&from, to_parent.as_deref()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_folder_color(
+    root: String,
+    folder: String,
+    color: Option<String>,
+) -> Result<FolderMeta, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.set_folder_color(&folder, color.as_deref()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn consolidate_folders(root: String, sources: Vec<String>) -> Result<ConsolidateResult, String> {
+    Vault::open(&root)
+        .and_then(|vault| vault.consolidate_sources(&sources))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn load_workspace(vault_path: String) -> Result<Option<WorkspaceState>, String> {
+    workspace::load_workspace(&vault_path).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_workspace(state: WorkspaceState) -> Result<(), String> {
+    workspace::save_workspace(state).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -292,6 +328,16 @@ fn backup_passphrase_status(state: tauri::State<BackupPassphrase>) -> Result<boo
 }
 
 #[tauri::command]
+fn set_backup_kind(kind: String) -> Result<BackupSettings, String> {
+    let parsed = match kind.as_str() {
+        "plain" => BackupKind::Plain,
+        "encrypted" => BackupKind::Encrypted,
+        other => return Err(format!("Unknown backup kind: {other}")),
+    };
+    backup::set_backup_kind(parsed).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn set_backup_encryption(
     mode: String,
     state: tauri::State<BackupPassphrase>,
@@ -320,12 +366,13 @@ fn restore_backup(
     state: tauri::State<BackupPassphrase>,
 ) -> Result<String, String> {
     let passphrase = effective_passphrase(&state, passphrase);
-    let message = backup::restore(
-        Path::new(&archive),
-        Path::new(&target),
-        passphrase.as_deref(),
-    )
-    .map_err(|error| error.to_string())?;
+    let archive_path = Path::new(&archive);
+    let message = if archive_path.is_dir() {
+        backup::restore_plain(archive_path, Path::new(&target)).map_err(|error| error.to_string())?
+    } else {
+        backup::restore(archive_path, Path::new(&target), passphrase.as_deref())
+            .map_err(|error| error.to_string())?
+    };
     if let Some(ref value) = passphrase {
         state.set(value.clone());
     }
@@ -395,6 +442,11 @@ pub fn run() {
             recent_vaults,
             find_vaults,
             open_vault,
+            move_folder,
+            set_folder_color,
+            consolidate_folders,
+            load_workspace,
+            save_workspace,
             export_vault,
             list_notes,
             list_folders,
@@ -414,6 +466,7 @@ pub fn run() {
             configure_backup,
             backup_status,
             backup_now,
+            set_backup_kind,
             unlock_backup_passphrase,
             lock_backup_passphrase,
             backup_passphrase_status,

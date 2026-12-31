@@ -8,6 +8,7 @@ A Marknotes vault is a folder of plain files. The Markdown file is the source of
 - Hidden dot-folders (names starting with `.`, such as `.obsidian`, `.git`, and `.trash`) and `Marknotes Backups` are skipped for both notes and folders.
 - Folder and note paths are vault-relative and use `/` separators.
 - The `open_vault` command accepts normal folder paths as well as Windows Explorer `search-ms:` links; its `crumb=location:` value is percent-decoded and normalized to the underlying folder path (for example, `C:\Obsidian Vault`).
+- A vault-root `marknotes.json` stores optional folder colors as `folderColors` keyed by vault-relative folder path (`{ "folderColors": { "Projects": "#4f6f52" } }`). It is a plain non-hidden file so it travels with plain vault copies and encrypted backups. Moving a folder remaps its color keys automatically.
 
 ## Notes
 
@@ -58,7 +59,8 @@ Canvas files use JSON Canvas 1.0 (`.canvas`). New text cards are backed by `.md`
 
 Backups are stored outside the vault in a folder chosen by the user. Settings live in app data at `Marknotes/backup.json` and include an age x25519 recipient and identity. The recipient encrypts identity-mode archives; the identity is required to decrypt them, so keep a copy in a separate secure place if another device must restore them. Passphrase-mode archives use age scrypt; the passphrase is never written to disk and must be entered on any device that restores them.
 
-- Daily snapshots are named `marknotes-snapshot-*.tar.zst.age` and contain the full vault, including empty folders. At most one is created per local day.
+- The default backup kind is **plain**: a readable mirror of the vault under `<backup folder>/Marknotes Vault` with the full folder structure, including empty folders and `marknotes.json`, updated daily or continuously after edits. No key or passphrase is required.
+- Encrypted **archives** are optional (`backupKind: "encrypted"`). Daily snapshots are named `marknotes-snapshot-*.tar.zst.age` and contain the full vault, including empty folders. At most one is created per local day.
 - Continuous mode adds `marknotes-batch-*.tar.zst.age` files containing only files whose SHA-256 hash changed since the last backup, newly added or removed empty folders, and a `.marknotes-batch.json` deletion manifest.
 - Archives are a tar stream compressed with zstd and encrypted with age (x25519 recipient or scrypt passphrase). They are opaque without the corresponding key.
 - Restore requires an empty target folder, decrypts one archive, unpacks it, and applies any deletion manifest inside it. **Restore latest** finds the newest snapshot, replays all later batches by timestamp in order, and rebuilds the hash/folder baseline for the restored vault.
