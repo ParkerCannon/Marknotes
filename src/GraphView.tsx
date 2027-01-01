@@ -1,15 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from 'react';
 import { api } from './api';
+import ColorPicker from './ColorPicker';
 import { isNoteColor, normalizeNoteColor } from './noteColors';
 import type { Theme } from './theme';
-import type { GraphData, GraphEdge, GraphNode } from './types';
+import type { FolderMeta, GraphData, GraphEdge, GraphNode } from './types';
 
 interface GraphViewProps {
   root: string;
   focus: string | null;
   theme: Theme;
   revision?: number;
+  folders: FolderMeta[];
   onOpenNote: (path: string) => void;
+  onMoveFolder: (from: string, toParent: string | null) => void;
+  onMoveNote: (from: string, toFolder: string | null) => void;
+  onSetNoteColor: (path: string, color: string | null) => void;
+  onSetFolderColor: (folder: string, color: string | null) => void;
   onStatus: (status: string) => void;
 }
 
@@ -140,7 +146,19 @@ function hierarchyPositions(
   return points;
 }
 
-export default function GraphView({ root, focus, theme, revision = 0, onOpenNote, onStatus }: GraphViewProps) {
+export default function GraphView({
+  root,
+  focus,
+  theme,
+  revision = 0,
+  folders,
+  onOpenNote,
+  onMoveFolder,
+  onMoveNote,
+  onSetNoteColor,
+  onSetFolderColor,
+  onStatus,
+}: GraphViewProps) {
   const [graph, setGraph] = useState<GraphData>(EMPTY_GRAPH);
   const [scope, setScope] = useState<'local' | 'all'>('all');
   const [depth, setDepth] = useState(1);
@@ -150,6 +168,7 @@ export default function GraphView({ root, focus, theme, revision = 0, onOpenNote
   const [showLinks, setShowLinks] = useState(true);
   const [focusPath, setFocusPath] = useState<string | null>(focus);
   const [loading, setLoading] = useState(true);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; node: GraphNode } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const positions = useRef(new Map<string, Point>());
@@ -425,7 +444,7 @@ export default function GraphView({ root, focus, theme, revision = 0, onOpenNote
     redraw.current();
   }, [theme]);
 
-  const findNode = (event: PointerEvent<HTMLCanvasElement> | WheelEvent<HTMLCanvasElement>): GraphNode | null => {
+  const findNode = (event: PointerEvent<HTMLCanvasElement> | MouseEvent<HTMLCanvasElement> | WheelEvent<HTMLCanvasElement>): GraphNode | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
@@ -445,6 +464,29 @@ export default function GraphView({ root, focus, theme, revision = 0, onOpenNote
 
   const noteCount = visibleNodes.filter((node) => node.kind === 'note').length;
   const folderCount = visibleNodes.length - noteCount;
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setContextMenu(null);
+    };
+    const onDown = () => setContextMenu(null);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [contextMenu]);
+
+  const menuNode = contextMenu?.node ?? null;
+  const menuDestinations = menuNode
+    ? folders.filter((folder) =>
+        menuNode.kind === 'folder'
+          ? folder.path !== menuNode.path && !folder.path.startsWith(`${menuNode.path}/`)
+          : parentOf(menuNode.path) !== folder.path,
+      )
+    : [];
 
   return (
     <div className="graph-view">
@@ -527,6 +569,7 @@ export default function GraphView({ root, focus, theme, revision = 0, onOpenNote
         ref={canvasRef}
         className="graph-canvas"
         onPointerDown={(event) => {
+          setContextMenu(null);
           const node = findNode(event);
           if (node) {
             if (node.kind === 'folder') {
@@ -568,7 +611,69 @@ export default function GraphView({ root, focus, theme, revision = 0, onOpenNote
           transform.current.scale = Math.min(2.5, Math.max(0.35, transform.current.scale * factor));
           redraw.current();
         }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          const node = findNode(event);
+          if (node) setContextMenu({ x: event.clientX, y: event.clientY, node });
+          else setContextMenu(null);
+        }}
       />
+      {contextMenu && menuNode && (
+        <div
+          className="graph-context-menu"
+          role="menu"
+          aria-label={`${menuNode.title} options`}
+          style={{
+            top: Math.min(contextMenu.y + 4, Math.max(8, window.innerHeight - 340)),
+            left: Math.min(contextMenu.x, Math.max(8, window.innerWidth - 236)),
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <div className="graph-context-head">
+            <strong>{menuNode.title}</strong>
+            <small>{menuNode.kind}</small>
+          </div>
+          <ColorPicker
+            current={menuNode.color}
+            title="Node color"
+            onChoose={(color) => {
+              if (menuNode.kind === 'folder') onSetFolderColor(menuNode.path, color);
+              else onSetNoteColor(menuNode.path, color);
+              setContextMenu(null);
+            }}
+          />
+          <span className="folder-menu-title">Move to…</span>
+          <div className="graph-context-destinations">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                if (menuNode.kind === 'folder') onMoveFolder(menuNode.path, null);
+                else onMoveNote(menuNode.path, null);
+                setContextMenu(null);
+              }}
+            >
+              Vault root
+            </button>
+            {menuDestinations.map((folder) => (
+              <button
+                key={folder.path}
+                type="button"
+                role="menuitem"
+                title={folder.path}
+                onClick={() => {
+                  if (menuNode.kind === 'folder') onMoveFolder(menuNode.path, folder.path);
+                  else onMoveNote(menuNode.path, folder.path);
+                  setContextMenu(null);
+                }}
+              >
+                {folder.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="graph-legend" aria-hidden="true">
         <span><i className="legend-line is-contains" />Folder</span>
         <span><i className="legend-line is-sibling" />Sibling</span>

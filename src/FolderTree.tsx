@@ -118,13 +118,35 @@ function NoteIcon() {
 
 const FOLDER_MIME = 'application/x-marknotes-folder';
 const NOTE_MIME = 'application/x-marknotes-note';
+const FOLDER_TEXT = 'marknotes-folder:';
+const NOTE_TEXT = 'marknotes-note:';
+
+function startDrag(event: DragEvent, item: DragItem) {
+  const text = `${item.kind === 'folder' ? FOLDER_TEXT : NOTE_TEXT}${item.path}`;
+  event.dataTransfer.setData(item.kind === 'folder' ? FOLDER_MIME : NOTE_MIME, item.path);
+  // WebView2/Chromium reliably preserves text/plain across dragover/drop.
+  event.dataTransfer.setData('text/plain', text);
+  event.dataTransfer.effectAllowed = 'move';
+}
 
 function readDrag(event: DragEvent): DragItem | null {
   const folder = event.dataTransfer.getData(FOLDER_MIME);
   if (folder) return { kind: 'folder', path: folder };
   const note = event.dataTransfer.getData(NOTE_MIME);
   if (note) return { kind: 'note', path: note };
+  const plain = event.dataTransfer.getData('text/plain');
+  if (plain.startsWith(FOLDER_TEXT)) return { kind: 'folder', path: plain.slice(FOLDER_TEXT.length) };
+  if (plain.startsWith(NOTE_TEXT)) return { kind: 'note', path: plain.slice(NOTE_TEXT.length) };
   return null;
+}
+
+function hasDragType(event: DragEvent): boolean {
+  const types = Array.from(event.dataTransfer.types);
+  return (
+    types.includes(FOLDER_MIME)
+    || types.includes(NOTE_MIME)
+    || types.includes('text/plain')
+  );
 }
 
 function canDrop(drag: DragItem | null, target: string): boolean {
@@ -164,17 +186,19 @@ function TreeNote({
 }) {
   const active = note.path === activePath;
   return (
-    <li className="tree-note">
+    <li
+      className="tree-note"
+      draggable
+      onDragStart={(event) => {
+        const item = { kind: 'note' as const, path: note.path };
+        startDrag(event, item);
+        onBeginDrag(item);
+      }}
+      onDragEnd={() => onBeginDrag(null)}
+    >
       <button
         type="button"
         className={`tree-note-row ${active ? 'is-active' : ''}`}
-        draggable
-        onDragStart={(event) => {
-          event.dataTransfer.setData(NOTE_MIME, note.path);
-          event.dataTransfer.effectAllowed = 'move';
-          onBeginDrag({ kind: 'note', path: note.path });
-        }}
-        onDragEnd={() => onBeginDrag(null)}
         onClick={() => onOpenNote(note.path)}
         aria-current={active ? 'page' : undefined}
         title={`${note.title} · ${note.path}`}
@@ -236,7 +260,8 @@ function FolderBranch({
 }: FolderBranchProps) {
   const rawId = useId();
   const childrenId = `folder-children-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
+  const menuOpen = menuPosition !== null;
   const expanded = !collapsedFolders.has(node.path);
   const countLabel = `${node.noteCount} ${node.noteCount === 1 ? 'note' : 'notes'}`;
   const empty = node.folders.length === 0 && node.notes.length === 0;
@@ -247,12 +272,24 @@ function FolderBranch({
     (folder) => folder.path !== node.path && !folder.path.startsWith(`${node.path}/`),
   );
 
+  const openMenu = (clientX: number, clientY: number) => {
+    if (menuOpen) {
+      setMenuPosition(null);
+      return;
+    }
+    setMenuPosition({
+      top: Math.min(clientY + 4, Math.max(8, window.innerHeight - 320)),
+      left: Math.min(clientX - 180, Math.max(8, window.innerWidth - 228)),
+    });
+  };
+
   const handleDragOver = (event: DragEvent) => {
-    if (!canDrop(drag, node.path) && !event.dataTransfer.types.includes(FOLDER_MIME)
-      && !event.dataTransfer.types.includes(NOTE_MIME)) return;
+    if (!hasDragType(event) && !drag) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-    if (canDrop(drag, node.path)) setDropTarget(node.path);
+    const allowed = canDrop(drag, node.path);
+    event.dataTransfer.dropEffect = allowed ? 'move' : 'none';
+    if (allowed) setDropTarget(node.path);
+    else if (dropTarget === node.path) setDropTarget(null);
   };
 
   const handleDrop = (event: DragEvent) => {
@@ -270,6 +307,20 @@ function FolderBranch({
     <li className="folder-node">
       <div
         className={`folder-line ${isDrop ? 'is-drop-target' : ''}`}
+        draggable
+        onDragStart={(event) => {
+          if ((event.target as HTMLElement).closest('.folder-more, .folder-menu')) {
+            event.preventDefault();
+            return;
+          }
+          const item = { kind: 'folder' as const, path: node.path };
+          startDrag(event, item);
+          onBeginDrag(item);
+        }}
+        onDragEnd={() => {
+          onBeginDrag(null);
+          setDropTarget(null);
+        }}
         onDragOver={handleDragOver}
         onDragLeave={() => {
           if (dropTarget === node.path) setDropTarget(null);
@@ -277,22 +328,12 @@ function FolderBranch({
         onDrop={handleDrop}
         onContextMenu={(event) => {
           event.preventDefault();
-          setMenuOpen((open) => !open);
+          openMenu(event.clientX, event.clientY);
         }}
       >
         <button
           type="button"
           className="folder-row"
-          draggable
-          onDragStart={(event) => {
-            event.dataTransfer.setData(FOLDER_MIME, node.path);
-            event.dataTransfer.effectAllowed = 'move';
-            onBeginDrag({ kind: 'folder', path: node.path });
-          }}
-          onDragEnd={() => {
-            onBeginDrag(null);
-            setDropTarget(null);
-          }}
           aria-expanded={expanded}
           aria-controls={childrenId}
           aria-label={`${node.name}, ${countLabel}`}
@@ -313,7 +354,10 @@ function FolderBranch({
         <button
           type="button"
           className="folder-more"
-          onClick={() => setMenuOpen((open) => !open)}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            openMenu(rect.right, rect.bottom);
+          }}
           aria-label={`Options for ${node.name}`}
           aria-expanded={menuOpen}
           title="Move or color folder"
@@ -321,14 +365,19 @@ function FolderBranch({
           ⋯
         </button>
         {menuOpen && (
-          <div className="folder-menu" role="menu" aria-label={`${node.name} options`}>
+          <div
+            className="folder-menu"
+            role="menu"
+            aria-label={`${node.name} options`}
+            style={{ top: menuPosition.top, left: menuPosition.left }}
+          >
             <span className="folder-menu-title">Move to…</span>
             <div className="folder-menu-destinations">
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMenuOpen(false);
+                  setMenuPosition(null);
                   onMoveFolder(node.path, null);
                 }}
               >
@@ -341,7 +390,7 @@ function FolderBranch({
                   role="menuitem"
                   title={dest.path}
                   onClick={() => {
-                    setMenuOpen(false);
+                    setMenuPosition(null);
                     onMoveFolder(node.path, dest.path);
                   }}
                 >
@@ -353,7 +402,7 @@ function FolderBranch({
             <ColorSwatches
               current={color}
               onChoose={(next) => {
-                setMenuOpen(false);
+                setMenuPosition(null);
                 onSetFolderColor(node.path, next);
               }}
             />
@@ -422,7 +471,7 @@ export default function FolderTree({
       className={`file-tree ${drag ? 'is-dragging' : ''}`}
       aria-label="Vault folders and notes"
       onDragOver={(event) => {
-        if (drag) event.preventDefault();
+        if (drag || hasDragType(event)) event.preventDefault();
       }}
       onDrop={handleRootDrop}
     >

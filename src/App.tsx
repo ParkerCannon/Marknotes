@@ -491,6 +491,24 @@ export default function App() {
     setNotes((current) => current.map((item) => (item.path === meta.path ? meta : item)));
   }, []);
 
+  const setNoteColor = useCallback(
+    async (path: string, color: string | null) => {
+      const root = vaultRef.current?.path;
+      if (!root) return;
+      try {
+        await api.setNoteColor(root, path, color);
+        const updated = await api.readNote(root, path);
+        handleNoteMetaUpdated(updated.meta);
+        setGraphRevision((value) => value + 1);
+        autoBackup('continuous');
+        setStatus(color ? `Note color set to ${color}` : 'Note color cleared');
+      } catch (error) {
+        setStatus(`Could not set note color: ${message(error)}`);
+      }
+    },
+    [autoBackup, handleNoteMetaUpdated],
+  );
+
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
@@ -785,6 +803,7 @@ export default function App() {
               workspace={workspace}
               onWorkspaceChange={handleWorkspaceChange}
               allNotes={allNotes}
+              folders={folders}
               theme={theme}
               graphRevision={graphRevision}
               focusToken={focusToken}
@@ -792,6 +811,10 @@ export default function App() {
               onNoteMetaUpdated={handleNoteMetaUpdated}
               onRenameNote={(path) => void renameCurrent(path)}
               onDeleteNote={(path) => void deleteCurrent(path)}
+              onMoveFolder={(from, toParent) => void moveFolder(from, toParent)}
+              onMoveNote={(from, toFolder) => void moveNote(from, toFolder)}
+              onSetNoteColor={(path, color) => void setNoteColor(path, color)}
+              onSetFolderColor={(folder, color) => void setFolderColor(folder, color)}
               onAutoBackup={() => autoBackup('continuous')}
               onVaultOpened={(info) => void activateVault(info)}
               onStatus={setStatus}

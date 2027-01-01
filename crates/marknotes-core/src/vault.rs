@@ -415,7 +415,13 @@ impl Vault {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::rename(&source, &target)?;
+        if let Err(error) = fs::rename(&source, &target) {
+            // Windows can refuse rename when a file handle is briefly held; a
+            // copy-then-remove fallback still completes the move safely.
+            eprintln!("Folder rename failed ({error}), falling back to copy");
+            self.copy_tree(&source, &target)?;
+            fs::remove_dir_all(&source)?;
+        }
 
         let mut metadata = self.load_metadata()?;
         let mut updated = HashMap::new();
@@ -531,6 +537,31 @@ impl Vault {
         }
         self.save_metadata(&metadata)?;
         Ok(result)
+    }
+
+    fn copy_tree(&self, source: &Path, target: &Path) -> Result<()> {
+        fs::create_dir_all(target)?;
+        for entry in WalkDir::new(source)
+            .min_depth(1)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|entry| !self.is_ignored_path(source, entry.path()))
+            .filter_map(|entry| entry.ok())
+        {
+            let Ok(relative) = entry.path().strip_prefix(source) else {
+                continue;
+            };
+            let destination = target.join(relative);
+            if entry.file_type().is_dir() {
+                fs::create_dir_all(&destination)?;
+            } else if entry.file_type().is_file() {
+                if let Some(parent) = destination.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::copy(entry.path(), &destination)?;
+            }
+        }
+        Ok(())
     }
 
     fn is_ignored_path(&self, root: &Path, path: &Path) -> bool {

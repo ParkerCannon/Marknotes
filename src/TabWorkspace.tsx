@@ -9,6 +9,7 @@ import QueryView from './QueryView';
 import { isNoteColor, normalizeNoteColor } from './noteColors';
 import type { Theme } from './theme';
 import type {
+  FolderMeta,
   NoteMeta,
   VaultInfo,
   WorkspacePane,
@@ -31,6 +32,7 @@ interface TabWorkspaceProps {
   workspace: WorkspaceState;
   onWorkspaceChange: (next: WorkspaceState) => void;
   allNotes: NoteMeta[];
+  folders: FolderMeta[];
   theme: Theme;
   graphRevision: number;
   focusToken: number;
@@ -38,6 +40,10 @@ interface TabWorkspaceProps {
   onNoteMetaUpdated: (meta: NoteMeta) => void;
   onRenameNote: (path: string) => void;
   onDeleteNote: (path: string) => void;
+  onMoveFolder: (from: string, toParent: string | null) => void;
+  onMoveNote: (from: string, toFolder: string | null) => void;
+  onSetNoteColor: (path: string, color: string | null) => void;
+  onSetFolderColor: (folder: string, color: string | null) => void;
   onAutoBackup: () => void;
   onVaultOpened: (info: VaultInfo) => void;
   onStatus: (status: string) => void;
@@ -62,6 +68,7 @@ export default function TabWorkspace({
   workspace,
   onWorkspaceChange,
   allNotes,
+  folders,
   theme,
   graphRevision,
   focusToken,
@@ -69,6 +76,10 @@ export default function TabWorkspace({
   onNoteMetaUpdated,
   onRenameNote,
   onDeleteNote,
+  onMoveFolder,
+  onMoveNote,
+  onSetNoteColor,
+  onSetFolderColor,
   onAutoBackup,
   onVaultOpened,
   onStatus,
@@ -160,12 +171,17 @@ export default function TabWorkspace({
           focus={activeNotePath}
           theme={theme}
           revision={graphRevision}
+          folders={folders}
           onOpenNote={(path) => {
             const existing = workspace.panes.some((p) => p.tabs.some((t) => t.id === path));
             onWorkspaceChange(
               existing ? moveTab(workspace, path, pane.id, pane.id) : openNoteTab(workspace, path),
             );
           }}
+          onMoveFolder={onMoveFolder}
+          onMoveNote={onMoveNote}
+          onSetNoteColor={onSetNoteColor}
+          onSetFolderColor={onSetFolderColor}
           onStatus={onStatus}
         />
       );
