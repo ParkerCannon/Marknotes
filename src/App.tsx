@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { api } from './api';
 import FindVaultDialog from './FindVaultDialog';
 import FolderTree from './FolderTree';
+import ItemContextMenu from './ItemContextMenu';
 import TabWorkspace from './TabWorkspace';
 import UpdateButton from './UpdateButton';
 import UpdateStatus from './UpdateStatus';
 import { useUpdater } from './useUpdater';
 import { isNoteColor, normalizeNoteColor } from './noteColors';
+import { menuSelection, normalizeSelection, selectionKey, type SelectionItem } from './selection';
+import { openNoteWindow } from './windows';
 import { applyTheme, preferredTheme, rememberTheme, type Theme } from './theme';
 import type {
   FolderMeta,
@@ -86,11 +89,20 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [focusToken, setFocusToken] = useState(0);
   const [theme, setTheme] = useState<Theme>(() => preferredTheme());
+  const [selection, setSelection] = useState<SelectionItem[]>([]);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; selection: SelectionItem[] } | null>(null);
+  const [graphFocusRequest, setGraphFocusRequest] = useState<{ path: string; token: number } | null>(null);
   const updater = useUpdater();
 
   const vaultRef = useRef<VaultInfo | null>(null);
   const workspaceRef = useRef<WorkspaceState | null>(null);
+  const selectionRef = useRef<SelectionItem[]>([]);
   const backupQueue = useRef<Promise<void>>(Promise.resolve());
+
+  const updateSelection = useCallback((items: SelectionItem[]) => {
+    selectionRef.current = items;
+    setSelection(items);
+  }, []);
 
   useEffect(() => {
     applyTheme(theme);
@@ -150,6 +162,8 @@ export default function App() {
       setAllNotes([]);
       setNotes([]);
       setCollapsedFolders(new Set());
+      updateSelection([]);
+      setContextMenu(null);
       const items = await refreshNotes(info.path, '');
       setVault({ ...info, noteCount: items.length });
       const saved = await api.loadWorkspace(info.path).catch(() => null);
@@ -162,7 +176,7 @@ export default function App() {
       void loadRecentVaults();
       autoBackup('daily');
     },
-    [autoBackup, handleWorkspaceChange, loadRecentVaults, refreshNotes],
+    [autoBackup, handleWorkspaceChange, loadRecentVaults, refreshNotes, updateSelection],
   );
 
   useEffect(() => {
@@ -465,23 +479,6 @@ export default function App() {
     [autoBackup, expandAncestors, handleWorkspaceChange, query, refreshNotes],
   );
 
-  const setFolderColor = useCallback(
-    async (folder: string, color: string | null) => {
-      const root = vaultRef.current?.path;
-      if (!root) return;
-      try {
-        await api.setFolderColor(root, folder, color);
-        await refreshNotes(root, query);
-        setGraphRevision((value) => value + 1);
-        autoBackup('continuous');
-        setStatus(color ? `Folder color set to ${color}` : 'Folder color cleared');
-      } catch (error) {
-        setStatus(`Could not set folder color: ${message(error)}`);
-      }
-    },
-    [autoBackup, query, refreshNotes],
-  );
-
   const handleNoteMetaUpdated = useCallback((meta: NoteMeta) => {
     setAllNotes((current) => {
       const previous = current.find((item) => item.path === meta.path);
@@ -491,23 +488,192 @@ export default function App() {
     setNotes((current) => current.map((item) => (item.path === meta.path ? meta : item)));
   }, []);
 
-  const setNoteColor = useCallback(
-    async (path: string, color: string | null) => {
+  const colorMap = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const note of allNotes) map.set(selectionKey({ kind: 'note', path: note.path }), note.color);
+    for (const folder of folders) map.set(selectionKey({ kind: 'folder', path: folder.path }), folder.color);
+    return map;
+  }, [allNotes, folders]);
+
+  const openContextMenu = useCallback((x: number, y: number, target: SelectionItem) => {
+    const items = menuSelection(selectionRef.current, target);
+    updateSelection(items);
+    setContextMenu({ x, y, selection: items });
+  }, [updateSelection]);
+
+  const setSelectionColor = useCallback(
+    async (items: SelectionItem[], color: string | null) => {
       const root = vaultRef.current?.path;
       if (!root) return;
-      try {
-        await api.setNoteColor(root, path, color);
-        const updated = await api.readNote(root, path);
-        handleNoteMetaUpdated(updated.meta);
+      let done = 0;
+      let failed = 0;
+      for (const item of normalizeSelection(items)) {
+        try {
+          if (item.kind === 'note') {
+            const meta = await api.setNoteColor(root, item.path, color);
+            handleNoteMetaUpdated(meta);
+          } else {
+            await api.setFolderColor(root, item.path, color);
+          }
+          done += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      if (done > 0) {
+        await refreshNotes(root, query).catch(() => {});
         setGraphRevision((value) => value + 1);
         autoBackup('continuous');
-        setStatus(color ? `Note color set to ${color}` : 'Note color cleared');
+      }
+      setStatus(
+        failed > 0
+          ? `Colored ${done} ${done === 1 ? 'item' : 'items'} (${failed} failed)`
+          : `Colored ${done} ${done === 1 ? 'item' : 'items'}`,
+      );
+    },
+    [autoBackup, handleNoteMetaUpdated, query, refreshNotes],
+  );
+
+  const moveSelection = useCallback(
+    async (items: SelectionItem[], toParent: string | null) => {
+      const root = vaultRef.current?.path;
+      if (!root) return;
+      let done = 0;
+      let failed = 0;
+      let workspace = workspaceRef.current;
+      for (const item of normalizeSelection(items)) {
+        try {
+          if (item.kind === 'folder') {
+            const result = await api.moveFolder(root, item.path, toParent);
+            if (workspace) workspace = remapWorkspacePaths(workspace, result.from, result.to);
+          } else {
+            const name = item.path.split('/').pop() ?? item.path;
+            const to = toParent ? `${toParent}/${name}` : name;
+            if (to !== item.path) {
+              await api.renameNote(root, item.path, to);
+              if (workspace) workspace = remapWorkspacePaths(workspace, item.path, to);
+            }
+          }
+          done += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      if (done > 0) {
+        if (workspace) handleWorkspaceChange(workspace);
+        await refreshNotes(root, query).catch(() => {});
+        if (toParent) expandAncestors(toParent);
+        setGraphRevision((value) => value + 1);
+        autoBackup('continuous');
+      }
+      updateSelection([]);
+      setStatus(
+        failed > 0
+          ? `Moved ${done} ${done === 1 ? 'item' : 'items'} (${failed} skipped)`
+          : `Moved ${done} ${done === 1 ? 'item' : 'items'} into ${toParent ?? 'vault root'}`,
+      );
+    },
+    [autoBackup, expandAncestors, handleWorkspaceChange, query, refreshNotes, updateSelection],
+  );
+
+  const deleteSelection = useCallback(
+    async (items: SelectionItem[]) => {
+      const root = vaultRef.current?.path;
+      if (!root) return;
+      const targets = normalizeSelection(items);
+      if (targets.length === 0) return;
+      const label = targets.length === 1 ? `${targets[0].kind} ${targets[0].path}` : `${targets.length} items`;
+      if (!window.confirm(`Delete ${label}? This cannot be undone in Marknotes.`)) return;
+      let done = 0;
+      let failed = 0;
+      for (const item of targets) {
+        try {
+          if (item.kind === 'note') await api.deleteNote(root, item.path);
+          else await api.deleteFolder(root, item.path);
+          done += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      if (done > 0) {
+        const remaining = await api.listNotes(root, '');
+        await refreshNotes(root, query).catch(() => {});
+        const current = workspaceRef.current;
+        if (current) {
+          handleWorkspaceChange(pruneWorkspace(current, new Set(remaining.map((note) => note.path))));
+        }
+        setGraphRevision((value) => value + 1);
+        autoBackup('continuous');
+      }
+      updateSelection([]);
+      setStatus(
+        failed > 0
+          ? `Deleted ${done} ${done === 1 ? 'item' : 'items'} (${failed} failed)`
+          : `Deleted ${done} ${done === 1 ? 'item' : 'items'}`,
+      );
+    },
+    [autoBackup, handleWorkspaceChange, query, refreshNotes, updateSelection],
+  );
+
+  const openNotesInWindows = useCallback((paths: string[]) => {
+    const root = vaultRef.current?.path;
+    if (!root) return;
+    const capped = paths.slice(0, 6);
+    let opened = 0;
+    for (const path of capped) {
+      if (openNoteWindow(root, path)) opened += 1;
+    }
+    const skipped = paths.length - capped.length;
+    setStatus(
+      opened > 0
+        ? `Opened ${opened} ${opened === 1 ? 'note' : 'notes'} in new window${opened === 1 ? '' : 's'}${skipped > 0 ? ` (${skipped} skipped)` : ''}`
+        : 'Could not open note window',
+    );
+  }, []);
+
+  const openNotesExternally = useCallback(async (paths: string[]) => {
+    const root = vaultRef.current?.path;
+    if (!root) return;
+    let done = 0;
+    let failed = 0;
+    for (const path of paths) {
+      try {
+        await api.openNoteExternally(root, path);
+        done += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setStatus(
+      failed > 0
+        ? `Opened ${done} notes externally (${failed} failed)`
+        : `Opened ${done} ${done === 1 ? 'note' : 'notes'} in external app`,
+    );
+  }, []);
+
+  const forgetVaultPath = useCallback(
+    async (path: string) => {
+      try {
+        await api.forgetVaultPath(path);
+        await loadRecentVaults();
+        setStatus('Forgot vault path');
       } catch (error) {
-        setStatus(`Could not set note color: ${message(error)}`);
+        setStatus(`Could not forget path: ${message(error)}`);
       }
     },
-    [autoBackup, handleNoteMetaUpdated],
+    [loadRecentVaults],
   );
+
+  const forgetAllVaultPaths = useCallback(async () => {
+    if (!window.confirm('Forget all remembered vault paths? Your notes will not be deleted.')) return;
+    try {
+      await api.forgetAllVaultPaths();
+      setRecentVaults([]);
+      setStatus('Forgot all vault paths');
+    } catch (error) {
+      setStatus(`Could not forget paths: ${message(error)}`);
+    }
+  }, []);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -693,11 +859,13 @@ export default function App() {
                 notes={allNotes}
                 activePath={activeNotePath}
                 collapsedFolders={collapsedFolders}
+                selection={selection}
+                onSelect={updateSelection}
+                onContextMenu={openContextMenu}
                 onToggleFolder={toggleFolder}
                 onOpenNote={openNote}
                 onMoveFolder={(from, toParent) => void moveFolder(from, toParent)}
                 onMoveNote={(from, toFolder) => void moveNote(from, toFolder)}
-                onSetFolderColor={(folder, color) => void setFolderColor(folder, color)}
               />
             )}
           </div>
@@ -730,18 +898,41 @@ export default function App() {
                   <span className="vault-menu-empty">None yet</span>
                 ) : (
                   recentVaults.map((path) => (
-                    <button
-                      key={path}
-                      type="button"
-                      role="menuitem"
-                      className={`vault-menu-item ${path === vault?.path ? 'is-current' : ''}`}
-                      onClick={() => void switchVault(path)}
-                      title={path}
-                    >
-                      <strong>{path.split(/[\\/]/).pop() || path}</strong>
-                      <small>{path}</small>
-                    </button>
+                    <div key={path} className="vault-menu-entry">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`vault-menu-item ${path === vault?.path ? 'is-current' : ''}`}
+                        onClick={() => void switchVault(path)}
+                        title={path}
+                      >
+                        <strong>{path.split(/[\\/]/).pop() || path}</strong>
+                        <small>{path}</small>
+                      </button>
+                      <button
+                        type="button"
+                        className="vault-menu-forget"
+                        aria-label={`Forget ${path}`}
+                        title="Forget this vault path (keeps files)"
+                        onClick={() => void forgetVaultPath(path)}
+                      >
+                        ×
+                      </button>
+                    </div>
                   ))
+                )}
+                {recentVaults.length > 0 && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="vault-menu-action"
+                    onClick={() => {
+                      setVaultMenuOpen(false);
+                      void forgetAllVaultPaths();
+                    }}
+                  >
+                    Forget all vault paths…
+                  </button>
                 )}
                 <button
                   type="button"
@@ -803,7 +994,6 @@ export default function App() {
               workspace={workspace}
               onWorkspaceChange={handleWorkspaceChange}
               allNotes={allNotes}
-              folders={folders}
               theme={theme}
               graphRevision={graphRevision}
               focusToken={focusToken}
@@ -811,10 +1001,10 @@ export default function App() {
               onNoteMetaUpdated={handleNoteMetaUpdated}
               onRenameNote={(path) => void renameCurrent(path)}
               onDeleteNote={(path) => void deleteCurrent(path)}
-              onMoveFolder={(from, toParent) => void moveFolder(from, toParent)}
-              onMoveNote={(from, toFolder) => void moveNote(from, toFolder)}
-              onSetNoteColor={(path, color) => void setNoteColor(path, color)}
-              onSetFolderColor={(folder, color) => void setFolderColor(folder, color)}
+              selection={selection}
+              onSelect={updateSelection}
+              onContextMenu={openContextMenu}
+              graphFocusRequest={graphFocusRequest}
               onAutoBackup={() => autoBackup('continuous')}
               onVaultOpened={(info) => void activateVault(info)}
               onStatus={setStatus}
@@ -838,6 +1028,27 @@ export default function App() {
       <button className="fab mobile-only" onClick={() => void newNote()} aria-label="Quick capture">
         +
       </button>
+      {contextMenu && (
+        <ItemContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          selection={contextMenu.selection}
+          folders={folders}
+          colors={colorMap}
+          onClose={() => setContextMenu(null)}
+          onOpenNotes={(paths) => {
+            for (const path of paths) openNote(path);
+          }}
+          onOpenInNewWindow={openNotesInWindows}
+          onOpenExternally={(paths) => void openNotesExternally(paths)}
+          onSetColor={(items, color) => void setSelectionColor(items, color)}
+          onMove={(items, parent) => void moveSelection(items, parent)}
+          onDelete={(items) => void deleteSelection(items)}
+          onFocusFolder={(folder) =>
+            setGraphFocusRequest({ path: folder, token: Date.now() })
+          }
+        />
+      )}
       {findOpen && (
         <FindVaultDialog
           onClose={() => setFindOpen(false)}

@@ -1,5 +1,12 @@
-import { useId, useMemo, useState, type DragEvent } from 'react';
-import { NOTE_COLORS, isNoteColor, normalizeNoteColor } from './noteColors';
+import { useId, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import { isNoteColor, normalizeNoteColor } from './noteColors';
+import {
+  isSelected,
+  normalizeSelection,
+  selectionKey,
+  toggleSelection,
+  type SelectionItem,
+} from './selection';
 import type { FolderMeta, NoteMeta } from './types';
 
 interface FolderNode extends FolderMeta {
@@ -19,14 +26,18 @@ interface FolderTreeProps {
   notes: NoteMeta[];
   activePath: string | null;
   collapsedFolders: ReadonlySet<string>;
+  selection: readonly SelectionItem[];
+  onSelect: (items: SelectionItem[]) => void;
+  onContextMenu: (x: number, y: number, item: SelectionItem) => void;
   onToggleFolder: (path: string) => void;
   onOpenNote: (path: string) => void;
   onMoveFolder: (from: string, toParent: string | null) => void;
   onMoveNote: (from: string, toFolder: string | null) => void;
-  onSetFolderColor: (folder: string, color: string | null) => void;
 }
 
 type DragItem = { kind: 'folder' | 'note'; path: string };
+
+type RowSelectHandler = (event: MouseEvent, item: SelectionItem) => void;
 
 function compareText(a: string, b: string): number {
   const insensitive = a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
@@ -81,6 +92,19 @@ function buildFileTree(folders: FolderMeta[], notes: NoteMeta[]): FileTree {
   rootNotes.sort((a, b) => compareText(a.title, b.title) || compareText(a.path, b.path));
 
   return { folders: rootFolders, notes: rootNotes, folderCount: nodes.size };
+}
+
+function visibleRows(tree: FileTree, collapsed: ReadonlySet<string>): SelectionItem[] {
+  const rows: SelectionItem[] = [];
+  const walk = (folder: FolderNode) => {
+    rows.push({ kind: 'folder', path: folder.path });
+    if (collapsed.has(folder.path)) return;
+    for (const child of folder.folders) walk(child);
+    for (const note of folder.notes) rows.push({ kind: 'note', path: note.path });
+  };
+  for (const folder of tree.folders) walk(folder);
+  for (const note of tree.notes) rows.push({ kind: 'note', path: note.path });
+  return rows;
 }
 
 function ChevronIcon() {
@@ -162,45 +186,63 @@ interface FolderBranchProps {
   allFolders: FolderMeta[];
   activePath: string | null;
   collapsedFolders: ReadonlySet<string>;
+  selection: readonly SelectionItem[];
   drag: DragItem | null;
   dropTarget: string | null;
   setDropTarget: (path: string | null) => void;
   onBeginDrag: (item: DragItem | null) => void;
+  onRowSelect: RowSelectHandler;
+  onContextMenu: (x: number, y: number, item: SelectionItem) => void;
   onToggleFolder: (path: string) => void;
   onOpenNote: (path: string) => void;
   onMoveFolder: (from: string, toParent: string | null) => void;
   onMoveNote: (from: string, toFolder: string | null) => void;
-  onSetFolderColor: (folder: string, color: string | null) => void;
 }
 
 function TreeNote({
   note,
   activePath,
+  selected,
   onBeginDrag,
+  onRowSelect,
+  onContextMenu,
   onOpenNote,
 }: {
   note: NoteMeta;
   activePath: string | null;
+  selected: boolean;
   onBeginDrag: (item: DragItem | null) => void;
+  onRowSelect: RowSelectHandler;
+  onContextMenu: (x: number, y: number, item: SelectionItem) => void;
   onOpenNote: (path: string) => void;
 }) {
   const active = note.path === activePath;
+  const item: SelectionItem = { kind: 'note', path: note.path };
   return (
     <li
-      className="tree-note"
+      className={`tree-note ${selected ? 'is-selected' : ''}`}
       draggable
       onDragStart={(event) => {
-        const item = { kind: 'note' as const, path: note.path };
-        startDrag(event, item);
-        onBeginDrag(item);
+        const dragItem = { kind: 'note' as const, path: note.path };
+        startDrag(event, dragItem);
+        onBeginDrag(dragItem);
       }}
       onDragEnd={() => onBeginDrag(null)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onContextMenu(event.clientX, event.clientY, item);
+      }}
     >
       <button
         type="button"
-        className={`tree-note-row ${active ? 'is-active' : ''}`}
-        onClick={() => onOpenNote(note.path)}
+        className={`tree-note-row ${active ? 'is-active' : ''} ${selected ? 'is-selected' : ''}`}
+        onClick={(event) => {
+          onRowSelect(event, item);
+          if (!event.ctrlKey && !event.metaKey && !event.shiftKey) onOpenNote(note.path);
+        }}
         aria-current={active ? 'page' : undefined}
+        aria-selected={selected}
         title={`${note.title} · ${note.path}`}
       >
         <span className="tree-note-icon" aria-hidden="true">
@@ -216,72 +258,33 @@ function TreeNote({
   );
 }
 
-function ColorSwatches({
-  current,
-  onChoose,
-}: {
-  current: string | null;
-  onChoose: (color: string | null) => void;
-}) {
-  return (
-    <div className="folder-color-swatches">
-      {NOTE_COLORS.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          className={`color-swatch ${current === option.value ? 'is-selected' : ''}`}
-          style={{ backgroundColor: option.value }}
-          title={option.label}
-          aria-label={`${option.label} (${option.value})`}
-          onClick={() => onChoose(option.value)}
-        />
-      ))}
-      <button type="button" className="link-button folder-color-clear" onClick={() => onChoose(null)}>
-        None
-      </button>
-    </div>
-  );
-}
-
 function FolderBranch({
   node,
   allFolders,
   activePath,
   collapsedFolders,
+  selection,
   drag,
   dropTarget,
   setDropTarget,
   onBeginDrag,
+  onRowSelect,
+  onContextMenu,
   onToggleFolder,
   onOpenNote,
   onMoveFolder,
   onMoveNote,
-  onSetFolderColor,
 }: FolderBranchProps) {
   const rawId = useId();
   const childrenId = `folder-children-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
-  const menuOpen = menuPosition !== null;
   const expanded = !collapsedFolders.has(node.path);
   const countLabel = `${node.noteCount} ${node.noteCount === 1 ? 'note' : 'notes'}`;
   const empty = node.folders.length === 0 && node.notes.length === 0;
   const color = isNoteColor(node.color) ? normalizeNoteColor(node.color) : null;
   const validDrop = canDrop(drag, node.path);
   const isDrop = dropTarget === node.path && validDrop;
-  const destinations = allFolders.filter(
-    (folder) => folder.path !== node.path && !folder.path.startsWith(`${node.path}/`),
-  );
-
-  const openMenu = (clientX: number, clientY: number) => {
-    if (menuOpen) {
-      setMenuPosition(null);
-      return;
-    }
-    setMenuPosition({
-      top: Math.min(clientY + 4, Math.max(8, window.innerHeight - 320)),
-      left: Math.min(clientX - 180, Math.max(8, window.innerWidth - 228)),
-    });
-  };
+  const item: SelectionItem = { kind: 'folder', path: node.path };
+  const selected = isSelected(selection, item);
 
   const handleDragOver = (event: DragEvent) => {
     if (!hasDragType(event) && !drag) return;
@@ -297,25 +300,25 @@ function FolderBranch({
     event.stopPropagation();
     setDropTarget(null);
     onBeginDrag(null);
-    const item = readDrag(event) ?? drag;
-    if (!item || !canDrop(item, node.path)) return;
-    if (item.kind === 'folder') onMoveFolder(item.path, node.path);
-    else onMoveNote(item.path, node.path);
+    const dropped = readDrag(event) ?? drag;
+    if (!dropped || !canDrop(dropped, node.path)) return;
+    if (dropped.kind === 'folder') onMoveFolder(dropped.path, node.path);
+    else onMoveNote(dropped.path, node.path);
   };
 
   return (
     <li className="folder-node">
       <div
-        className={`folder-line ${isDrop ? 'is-drop-target' : ''}`}
+        className={`folder-line ${isDrop ? 'is-drop-target' : ''} ${selected ? 'is-selected' : ''}`}
         draggable
         onDragStart={(event) => {
-          if ((event.target as HTMLElement).closest('.folder-more, .folder-menu')) {
+          if ((event.target as HTMLElement).closest('.folder-more')) {
             event.preventDefault();
             return;
           }
-          const item = { kind: 'folder' as const, path: node.path };
-          startDrag(event, item);
-          onBeginDrag(item);
+          const dragItem = { kind: 'folder' as const, path: node.path };
+          startDrag(event, dragItem);
+          onBeginDrag(dragItem);
         }}
         onDragEnd={() => {
           onBeginDrag(null);
@@ -328,7 +331,8 @@ function FolderBranch({
         onDrop={handleDrop}
         onContextMenu={(event) => {
           event.preventDefault();
-          openMenu(event.clientX, event.clientY);
+          event.stopPropagation();
+          onContextMenu(event.clientX, event.clientY, item);
         }}
       >
         <button
@@ -337,7 +341,11 @@ function FolderBranch({
           aria-expanded={expanded}
           aria-controls={childrenId}
           aria-label={`${node.name}, ${countLabel}`}
-          onClick={() => onToggleFolder(node.path)}
+          aria-selected={selected}
+          onClick={(event) => {
+            onRowSelect(event, item);
+            if (!event.ctrlKey && !event.metaKey && !event.shiftKey) onToggleFolder(node.path);
+          }}
           title={`${node.path} · ${countLabel}`}
         >
           <span className="folder-chevron" aria-hidden="true">
@@ -355,59 +363,15 @@ function FolderBranch({
           type="button"
           className="folder-more"
           onClick={(event) => {
+            event.stopPropagation();
             const rect = event.currentTarget.getBoundingClientRect();
-            openMenu(rect.right, rect.bottom);
+            onContextMenu(rect.right, rect.bottom, item);
           }}
           aria-label={`Options for ${node.name}`}
-          aria-expanded={menuOpen}
-          title="Move or color folder"
+          title="Color, move, or delete folder"
         >
           ⋯
         </button>
-        {menuOpen && (
-          <div
-            className="folder-menu"
-            role="menu"
-            aria-label={`${node.name} options`}
-            style={{ top: menuPosition.top, left: menuPosition.left }}
-          >
-            <span className="folder-menu-title">Move to…</span>
-            <div className="folder-menu-destinations">
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuPosition(null);
-                  onMoveFolder(node.path, null);
-                }}
-              >
-                Vault root
-              </button>
-              {destinations.map((dest) => (
-                <button
-                  key={dest.path}
-                  type="button"
-                  role="menuitem"
-                  title={dest.path}
-                  onClick={() => {
-                    setMenuPosition(null);
-                    onMoveFolder(node.path, dest.path);
-                  }}
-                >
-                  {dest.name}
-                </button>
-              ))}
-            </div>
-            <span className="folder-menu-title">Folder color</span>
-            <ColorSwatches
-              current={color}
-              onChoose={(next) => {
-                setMenuPosition(null);
-                onSetFolderColor(node.path, next);
-              }}
-            />
-          </div>
-        )}
       </div>
       <ul id={childrenId} className="folder-children" hidden={!expanded}>
         {node.folders.map((child) => (
@@ -417,19 +381,30 @@ function FolderBranch({
             allFolders={allFolders}
             activePath={activePath}
             collapsedFolders={collapsedFolders}
+            selection={selection}
             drag={drag}
             dropTarget={dropTarget}
             setDropTarget={setDropTarget}
             onBeginDrag={onBeginDrag}
+            onRowSelect={onRowSelect}
+            onContextMenu={onContextMenu}
             onToggleFolder={onToggleFolder}
             onOpenNote={onOpenNote}
             onMoveFolder={onMoveFolder}
             onMoveNote={onMoveNote}
-            onSetFolderColor={onSetFolderColor}
           />
         ))}
         {node.notes.map((note) => (
-          <TreeNote key={note.path} note={note} activePath={activePath} onBeginDrag={onBeginDrag} onOpenNote={onOpenNote} />
+          <TreeNote
+            key={note.path}
+            note={note}
+            activePath={activePath}
+            selected={isSelected(selection, { kind: 'note', path: note.path })}
+            onBeginDrag={onBeginDrag}
+            onRowSelect={onRowSelect}
+            onContextMenu={onContextMenu}
+            onOpenNote={onOpenNote}
+          />
         ))}
         {empty && <li className="folder-empty">Empty folder</li>}
       </ul>
@@ -442,15 +417,38 @@ export default function FolderTree({
   notes,
   activePath,
   collapsedFolders,
+  selection,
+  onSelect,
+  onContextMenu,
   onToggleFolder,
   onOpenNote,
   onMoveFolder,
   onMoveNote,
-  onSetFolderColor,
 }: FolderTreeProps) {
   const tree = useMemo(() => buildFileTree(folders, notes), [folders, notes]);
+  const rows = useMemo(() => visibleRows(tree, collapsedFolders), [tree, collapsedFolders]);
+  const anchor = useRef<string | null>(null);
   const [drag, setDrag] = useState<DragItem | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  const onRowSelect: RowSelectHandler = (event, item) => {
+    const key = selectionKey(item);
+    if (event.shiftKey && anchor.current) {
+      const from = rows.findIndex((row) => selectionKey(row) === anchor.current);
+      const to = rows.findIndex((row) => selectionKey(row) === key);
+      if (from >= 0 && to >= 0) {
+        const [start, end] = from < to ? [from, to] : [to, from];
+        onSelect(normalizeSelection([...selection, ...rows.slice(start, end + 1)]));
+        return;
+      }
+    }
+    anchor.current = key;
+    if (event.ctrlKey || event.metaKey) {
+      onSelect(toggleSelection(selection, item));
+    } else {
+      onSelect([item]);
+    }
+  };
 
   const handleRootDrop = (event: DragEvent) => {
     event.preventDefault();
@@ -482,19 +480,30 @@ export default function FolderTree({
           allFolders={folders}
           activePath={activePath}
           collapsedFolders={collapsedFolders}
+          selection={selection}
           drag={drag}
           dropTarget={dropTarget}
           setDropTarget={setDropTarget}
           onBeginDrag={setDrag}
+          onRowSelect={onRowSelect}
+          onContextMenu={onContextMenu}
           onToggleFolder={onToggleFolder}
           onOpenNote={onOpenNote}
           onMoveFolder={onMoveFolder}
           onMoveNote={onMoveNote}
-          onSetFolderColor={onSetFolderColor}
         />
       ))}
       {tree.notes.map((note) => (
-        <TreeNote key={note.path} note={note} activePath={activePath} onBeginDrag={setDrag} onOpenNote={onOpenNote} />
+        <TreeNote
+          key={note.path}
+          note={note}
+          activePath={activePath}
+          selected={isSelected(selection, { kind: 'note', path: note.path })}
+          onBeginDrag={setDrag}
+          onRowSelect={onRowSelect}
+          onContextMenu={onContextMenu}
+          onOpenNote={onOpenNote}
+        />
       ))}
       {drag && (drag.kind === 'folder' ? drag.path.includes('/') : parentPath(drag.path) !== null) && (
         <li

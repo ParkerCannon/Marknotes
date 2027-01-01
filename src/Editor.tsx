@@ -5,6 +5,7 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { basicSetup } from 'codemirror';
 import { markdown } from '@codemirror/lang-markdown';
+import { FORMAT_ACTIONS, formatKeymap } from './formatting';
 
 interface EditorProps {
   path: string;
@@ -90,6 +91,7 @@ export default function Editor({ path, content, focusToken, onChange, onFlush }:
     const state = EditorState.create({
       doc: content,
       extensions: [
+        formatKeymap,
         basicSetup,
         markdown(),
         EditorView.lineWrapping,
@@ -120,5 +122,29 @@ export default function Editor({ path, content, focusToken, onChange, onFlush }:
     if (focusToken > 0) view.current?.focus();
   }, [focusToken]);
 
-  return <div className="editor-host" ref={host} />;
+  return (
+    <div className="editor-shell">
+      <div className="format-toolbar" role="toolbar" aria-label="Formatting">
+        {FORMAT_ACTIONS.map((action, index) => (
+          <button
+            key={action.id}
+            type="button"
+            className={`format-button ${index === 5 || index === 6 ? 'is-separated' : ''}`}
+            title={`${action.label} (${action.shortcut})`}
+            aria-label={`${action.label} (${action.shortcut})`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              const instance = view.current;
+              if (!instance) return;
+              instance.focus();
+              action.command(instance);
+            }}
+          >
+            {action.icon}
+          </button>
+        ))}
+      </div>
+      <div className="editor-host" ref={host} />
+    </div>
+  );
 }

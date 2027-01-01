@@ -113,6 +113,16 @@ impl Vault {
         Ok(self.root.join(path))
     }
 
+    /// Resolves a vault-relative path to an absolute path after rejecting
+    /// traversal, the vault root, and ignored metadata/backup locations.
+    pub fn resolve_path(&self, relative: &str) -> Result<PathBuf> {
+        let path = self.resolve(relative)?;
+        if relative.trim().is_empty() || path == self.root || self.is_ignored(&path) {
+            return Err(CoreError::InvalidNotePath(relative.to_string()));
+        }
+        Ok(path)
+    }
+
     fn metadata_path(&self) -> PathBuf {
         self.root.join(VAULT_METADATA)
     }
@@ -583,6 +593,27 @@ impl Vault {
         Ok(())
     }
 
+    /// Deletes a folder and everything inside it, and removes its folder color
+    /// metadata (including colors of nested folders). Never deletes the vault
+    /// root or an ignored metadata/backup folder.
+    pub fn delete_folder(&self, relative: &str) -> Result<()> {
+        let path = self.resolve(relative)?;
+        if relative.trim().is_empty() || path == self.root || !path.is_dir() || self.is_ignored(&path) {
+            return Err(CoreError::InvalidVaultPath(format!("Invalid folder: {relative}")));
+        }
+        let folder_rel = self.relative(&path)?;
+        fs::remove_dir_all(&path)?;
+
+        let prefix = format!("{folder_rel}/");
+        let mut metadata = self.load_metadata()?;
+        let before = metadata.folder_colors.len();
+        metadata.folder_colors.retain(|key, _| key != &folder_rel && !key.starts_with(&prefix));
+        if metadata.folder_colors.len() != before {
+            self.save_metadata(&metadata)?;
+        }
+        Ok(())
+    }
+
     fn canvas_paths(&self) -> Result<Vec<PathBuf>> {
         let mut paths = Vec::new();
         for entry in WalkDir::new(&self.root)
@@ -945,6 +976,40 @@ mod tests {
             && e.target == "Destination/Moving"));
 
         assert!(vault.move_folder("Destination/Moving", Some("Destination")).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn deletes_folder_with_notes_and_color_metadata() {
+        let root = std::env::temp_dir().join(format!("marknotes-delete-{}", Ulid::generate()));
+        let vault = Vault::open(&root).unwrap();
+        fs::create_dir_all(root.join("Trash").join("Sub").join("Empty")).unwrap();
+        fs::create_dir_all(root.join("Keep")).unwrap();
+        fs::write(root.join("Trash").join("A.md"), "# A\n").unwrap();
+        fs::write(root.join("Trash/Sub/B.md"), "# B\n").unwrap();
+        fs::write(root.join("Keep/C.md"), "# C\n").unwrap();
+        vault.set_folder_color("Trash", Some("#b5544c")).unwrap();
+        vault.set_folder_color("Trash/Sub", Some("#3f6b8a")).unwrap();
+        vault.set_folder_color("Keep", Some("#4f6f52")).unwrap();
+
+        assert!(vault.delete_folder("").is_err());
+        assert!(vault.delete_folder("Missing").is_err());
+        assert!(vault.delete_folder("Marknotes Backups").is_err());
+        vault.delete_folder("Trash").unwrap();
+
+        assert!(!root.join("Trash").exists());
+        assert!(root.join("Keep/C.md").is_file());
+        let folders = vault.list_folders().unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].path, "Keep");
+        assert_eq!(folders[0].color.as_deref(), Some("#4f6f52"));
+        let metadata = vault.load_metadata().unwrap();
+        assert_eq!(metadata.folder_colors.len(), 1);
+        assert!(!metadata.folder_colors.contains_key("Trash"));
+        assert!(!metadata.folder_colors.contains_key("Trash/Sub"));
+
+        let graph = vault.graph(None, 1, 100).unwrap();
+        assert_eq!(graph.nodes.iter().filter(|n| n.kind == "note").count(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 

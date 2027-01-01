@@ -27,6 +27,8 @@ export const api = {
   ensureDefaultVault: () => invoke<VaultInfo>('ensure_default_vault'),
   startupVault: () => invoke<VaultInfo | null>('startup_vault'),
   recentVaults: () => invoke<string[]>('recent_vaults'),
+  forgetVaultPath: (path: string) => invoke<void>('forget_vault_path', { path }),
+  forgetAllVaultPaths: () => invoke<void>('forget_all_vault_paths'),
   findVaults: () => invoke<VaultCandidate[]>('find_vaults'),
   openVault: (path: string) => invoke<VaultInfo>('open_vault', { path }),
   exportVault: (root: string, target: string) =>
@@ -92,4 +94,7 @@ export const api = {
   localAiComplete: (prompt: string, context: string | null) =>
     invoke<string>('local_ai_complete', { prompt, context }),
   deleteNote: (root: string, path: string) => invoke<void>('delete_note', { root, path }),
+  deleteFolder: (root: string, path: string) => invoke<void>('delete_folder', { root, path }),
+  openNoteExternally: (root: string, path: string) =>
+    invoke<void>('open_note_externally', { root, path }),
 };

@@ -481,17 +481,29 @@ button {
   color: var(--text);
 }
 
-.folder-menu {
+.folder-line.is-selected,
+.tree-note-row.is-selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.item-context-menu,
+.graph-canvas-menu {
   position: fixed;
-  z-index: 40;
-  width: 220px;
-  max-height: 300px;
+  z-index: 45;
+  width: 236px;
+  max-height: 410px;
   overflow-y: auto;
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
   box-shadow: var(--shadow);
+}
+
+.graph-canvas-menu {
+  width: 172px;
+  max-height: 120px;
 }
 
 .folder-menu-title {
@@ -500,43 +512,6 @@ button {
   color: var(--muted);
   font-size: 10px;
   font-weight: 600;
-}
-
-.folder-menu-destinations {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  max-height: 140px;
-  overflow-y: auto;
-  margin-bottom: 8px;
-}
-
-.folder-menu-destinations button {
-  padding: 6px 8px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.folder-menu-destinations button:hover {
-  background: var(--surface-soft);
-}
-
-.graph-context-menu {
-  position: fixed;
-  z-index: 45;
-  width: 228px;
-  max-height: 340px;
-  overflow-y: auto;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
 }
 
 .graph-context-head {
@@ -560,12 +535,51 @@ button {
   text-transform: capitalize;
 }
 
-.graph-context-menu .color-picker-popover {
+.item-context-menu .color-picker-popover {
   position: static;
   width: 100%;
   padding: 0 0 10px;
   border: none;
   box-shadow: none;
+}
+
+.context-menu-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.context-menu-section.is-danger {
+  margin-top: 8px;
+  margin-bottom: 0;
+  padding-top: 6px;
+  padding-bottom: 0;
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+}
+
+.context-menu-section button,
+.graph-canvas-menu button {
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.context-menu-section.is-danger button {
+  color: var(--danger);
+}
+
+.context-menu-section button:hover,
+.graph-canvas-menu button:hover {
+  background: var(--surface-soft);
 }
 
 .graph-context-destinations {
@@ -589,20 +603,6 @@ button {
 
 .graph-context-destinations button:hover {
   background: var(--surface-soft);
-}
-
-.folder-color-swatches {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  justify-items: center;
-}
-
-.folder-color-clear {
-  grid-column: 1 / -1;
-  margin-top: 4px;
-  font-size: 11px;
-  text-align: center;
 }
 
 .root-drop-zone {
@@ -912,6 +912,12 @@ button {
   font-weight: 600;
 }
 
+.vault-menu-entry {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .vault-menu-item,
 .vault-menu-action {
   width: 100%;
@@ -946,6 +952,23 @@ button {
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.vault-menu-forget {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.vault-menu-forget:hover {
+  background: var(--surface-soft);
+  color: var(--danger);
 }
 
 .vault-menu-action {
@@ -986,6 +1009,7 @@ button {
 }
 
 .pane-tabs {
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -1059,7 +1083,6 @@ button {
   font-size: 8px;
 }
 
-.pane-tab-color,
 .pane-tab-close,
 .pane-split-button {
   display: grid;
@@ -1071,7 +1094,6 @@ button {
   cursor: pointer;
 }
 
-.pane-tab-color,
 .pane-tab-close {
   width: 20px;
   height: 24px;
@@ -1079,18 +1101,34 @@ button {
   opacity: 0;
 }
 
-.pane-tab:hover .pane-tab-color,
 .pane-tab:hover .pane-tab-close,
 .pane-tab.is-active .pane-tab-close,
-.pane-tab-color:focus-visible,
 .pane-tab-close:focus-visible {
   opacity: 1;
 }
 
-.pane-tab-color:hover,
 .pane-tab-close:hover,
 .pane-split-button:hover {
   color: var(--text);
+}
+
+.pane-tab-drop-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--accent);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.pane-tab-drop-indicator.is-before { left: -2px; }
+.pane-tab-drop-indicator.is-after { right: -2px; }
+.pane-tab-drop-indicator.is-end {
+  position: relative;
+  align-self: stretch;
+  margin: 3px 2px;
 }
 
 .pane-split-button {
@@ -1099,13 +1137,6 @@ button {
   margin-left: auto;
   border-radius: 7px;
   font-size: 15px;
-}
-
-.tab-color-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 30;
 }
 
 .pane-content {
@@ -1249,6 +1280,50 @@ button {
   flex-wrap: wrap;
   gap: 6px;
   padding: 0 32px 8px;
+}
+
+.editor-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.format-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.format-button {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.format-button:hover,
+.format-button:focus-visible {
+  border-color: var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+.format-button.is-separated {
+  margin-left: 8px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
 }
 
 .editor-host {
@@ -1964,6 +2039,31 @@ button {
 .graph-toolbar {
   flex-wrap: wrap;
   row-gap: 6px;
+}
+
+.graph-hint {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.graph-marquee {
+  position: fixed;
+  z-index: 30;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.standalone-window .standalone-topbar {
+  flex: 0 0 auto;
+}
+
+.standalone-window .editor-pane {
+  display: flex;
+  flex-direction: column;
 }
 
 .graph-toggles {
@@ -2983,7 +3083,6 @@ button {
     height: 36px;
   }
 
-  .pane-tab-color,
   .pane-tab-close {
     opacity: 1;
   }

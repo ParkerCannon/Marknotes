@@ -101,6 +101,16 @@ fn recent_vaults() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
+fn forget_vault_path(path: String) -> Result<(), String> {
+    settings::forget(&path).map(|_| ()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn forget_all_vault_paths() -> Result<(), String> {
+    settings::forget_all().map(|_| ()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn find_vaults() -> Result<Vec<VaultCandidate>, String> {
     discovery::find_vaults().map_err(|error| error.to_string())
 }
@@ -428,6 +438,24 @@ fn delete_note(root: String, path: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+fn delete_folder(root: String, path: String) -> Result<(), String> {
+    Vault::open(root)
+        .and_then(|vault| vault.delete_folder(&path))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_note_externally(root: String, path: String) -> Result<(), String> {
+    let resolved = Vault::open(root)
+        .and_then(|vault| vault.resolve_path(&path))
+        .map_err(|error| error.to_string())?;
+    if !resolved.is_file() {
+        return Err(format!("Note not found: {path}"));
+    }
+    tauri_plugin_opener::open_path(resolved, None::<&str>).map_err(|error| error.to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(BackupPassphrase::new())
@@ -440,6 +468,8 @@ pub fn run() {
             ensure_default_vault,
             startup_vault,
             recent_vaults,
+            forget_vault_path,
+            forget_all_vault_paths,
             find_vaults,
             open_vault,
             move_folder,
@@ -477,7 +507,9 @@ pub fn run() {
             local_ai_status,
             configure_local_ai,
             local_ai_complete,
-            delete_note
+            delete_note,
+            delete_folder,
+            open_note_externally
         ])
         .run(tauri::generate_context!())
         .expect("error while running Marknotes");

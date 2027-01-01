@@ -87,6 +87,33 @@ pub fn recent_vaults() -> Result<Vec<String>> {
         .collect())
 }
 
+/// Forgets a remembered vault path without touching files on disk.
+pub fn forget(path: &str) -> Result<VaultSettings> {
+    forget_in(&settings_path()?, path)
+}
+
+pub fn forget_in(path: &PathBuf, input: &str) -> Result<VaultSettings> {
+    let normalized = normalize_vault_path(input)?;
+    let mut settings = load_from(path)?;
+    settings.recent.retain(|item| item != &normalized);
+    if settings.last_vault.as_deref() == Some(normalized.as_str()) {
+        settings.last_vault = None;
+    }
+    save_to(path, &settings)?;
+    Ok(settings)
+}
+
+/// Clears all remembered vault paths without touching files on disk.
+pub fn forget_all() -> Result<VaultSettings> {
+    forget_all_in(&settings_path()?)
+}
+
+pub fn forget_all_in(path: &PathBuf) -> Result<VaultSettings> {
+    let settings = VaultSettings::default();
+    save_to(path, &settings)?;
+    Ok(settings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +140,34 @@ mod tests {
             startup_path_from(&file).unwrap().as_deref(),
             Some(base.join("Alpha").to_string_lossy().as_ref())
         );
+
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn forgets_individual_and_all_vault_paths_without_deleting_files() {
+        let base = std::env::temp_dir().join(format!("marknotes-forget-{}", ulid::Ulid::generate()));
+        let alpha = base.join("Alpha");
+        let beta = base.join("Beta");
+        fs::create_dir_all(&alpha).unwrap();
+        fs::create_dir_all(&beta).unwrap();
+        fs::write(alpha.join("Note.md"), "# Keep\n").unwrap();
+        let file = base.join("vaults.json");
+
+        remember_in(&file, &alpha.to_string_lossy()).unwrap();
+        remember_in(&file, &beta.to_string_lossy()).unwrap();
+        assert_eq!(startup_path_from(&file).unwrap().as_deref(), Some(beta.to_string_lossy().as_ref()));
+
+        // Forgetting the active path falls back to the next recent vault.
+        forget_in(&file, &beta.to_string_lossy()).unwrap();
+        assert_eq!(startup_path_from(&file).unwrap().as_deref(), Some(alpha.to_string_lossy().as_ref()));
+        assert_eq!(load_from(&file).unwrap().recent.len(), 1);
+        assert!(alpha.join("Note.md").is_file());
+
+        forget_all_in(&file).unwrap();
+        assert_eq!(startup_path_from(&file).unwrap(), None);
+        assert!(load_from(&file).unwrap().recent.is_empty());
+        assert!(alpha.join("Note.md").is_file());
 
         fs::remove_dir_all(base).unwrap();
     }

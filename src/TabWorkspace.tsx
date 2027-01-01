@@ -2,14 +2,13 @@ import { useRef, useState, type CSSProperties, type DragEvent, type PointerEvent
 import AssistantView from './AssistantView';
 import BackupView from './BackupView';
 import CanvasView from './CanvasView';
-import ColorPicker from './ColorPicker';
 import GraphView from './GraphView';
 import NoteTab from './NoteTab';
 import QueryView from './QueryView';
 import { isNoteColor, normalizeNoteColor } from './noteColors';
+import type { SelectionItem } from './selection';
 import type { Theme } from './theme';
 import type {
-  FolderMeta,
   NoteMeta,
   VaultInfo,
   WorkspacePane,
@@ -21,36 +20,65 @@ import {
   moveTab,
   openNoteTab,
   setActiveTab,
-  setTabColor,
   splitActivePane,
 } from './workspaceOps';
 
 const TAB_MIME = 'application/x-marknotes-tab';
+const TAB_TEXT = 'marknotes-tab:';
+
+interface DragTab {
+  id: string;
+  fromPaneId: string;
+}
+
+interface TabDrop {
+  paneId: string;
+  targetId: string | null;
+  side: 'before' | 'after';
+}
 
 interface TabWorkspaceProps {
   vaultPath: string;
   workspace: WorkspaceState;
   onWorkspaceChange: (next: WorkspaceState) => void;
   allNotes: NoteMeta[];
-  folders: FolderMeta[];
   theme: Theme;
   graphRevision: number;
   focusToken: number;
   activeNotePath: string | null;
+  selection: readonly SelectionItem[];
+  onSelect: (items: SelectionItem[]) => void;
+  onContextMenu: (x: number, y: number, item: SelectionItem) => void;
+  graphFocusRequest?: { path: string; token: number } | null;
   onNoteMetaUpdated: (meta: NoteMeta) => void;
   onRenameNote: (path: string) => void;
   onDeleteNote: (path: string) => void;
-  onMoveFolder: (from: string, toParent: string | null) => void;
-  onMoveNote: (from: string, toFolder: string | null) => void;
-  onSetNoteColor: (path: string, color: string | null) => void;
-  onSetFolderColor: (folder: string, color: string | null) => void;
   onAutoBackup: () => void;
   onVaultOpened: (info: VaultInfo) => void;
   onStatus: (status: string) => void;
 }
 
+function startTabDrag(event: DragEvent, item: DragTab) {
+  const raw = JSON.stringify(item);
+  event.dataTransfer.setData(TAB_MIME, raw);
+  event.dataTransfer.setData('text/plain', `${TAB_TEXT}${raw}`);
+  event.dataTransfer.effectAllowed = 'move';
+}
+
+function readTabDrag(event: DragEvent): DragTab | null {
+  const raw = event.dataTransfer.getData(TAB_MIME)
+    || event.dataTransfer.getData('text/plain').replace(new RegExp(`^${TAB_TEXT}`), '');
+  if (!raw.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(raw) as DragTab;
+    return typeof parsed.id === 'string' && typeof parsed.fromPaneId === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function tabColorFor(tab: WorkspaceTab, allNotes: NoteMeta[]): string | null {
-  const raw = tab.color ?? (tab.kind === 'note' ? allNotes.find((note) => note.path === tab.path)?.color ?? null : null);
+  const raw = tab.kind === 'note' ? allNotes.find((note) => note.path === tab.path)?.color ?? null : null;
   return isNoteColor(raw) ? normalizeNoteColor(raw) : null;
 }
 
@@ -68,26 +96,33 @@ export default function TabWorkspace({
   workspace,
   onWorkspaceChange,
   allNotes,
-  folders,
   theme,
   graphRevision,
   focusToken,
   activeNotePath,
+  selection,
+  onSelect,
+  onContextMenu,
+  graphFocusRequest,
   onNoteMetaUpdated,
   onRenameNote,
   onDeleteNote,
-  onMoveFolder,
-  onMoveNote,
-  onSetNoteColor,
-  onSetFolderColor,
   onAutoBackup,
   onVaultOpened,
   onStatus,
 }: TabWorkspaceProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const [colorMenu, setColorMenu] = useState<{ paneId: string; tabId: string } | null>(null);
-  const [draggingTab, setDraggingTab] = useState<{ id: string; fromPaneId: string } | null>(null);
+  const [paneDropTarget, setPaneDropTarget] = useState<string | null>(null);
+  const [tabDrop, setTabDrop] = useState<TabDrop | null>(null);
+  const [draggingTab, setDraggingTab] = useState<DragTab | null>(null);
+
+  const hasTabDrag = (event: DragEvent) => {
+    const types = Array.from(event.dataTransfer.types);
+    if (types.includes(TAB_MIME)) return true;
+    if (draggingTab) return true;
+    return types.includes('text/plain')
+      && event.dataTransfer.getData('text/plain').startsWith(TAB_TEXT);
+  };
 
   const startDividerDrag = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -117,20 +152,32 @@ export default function TabWorkspace({
     target.addEventListener('pointercancel', onUp);
   };
 
-  const dropTab = (event: DragEvent, paneId: string, toIndex?: number) => {
+  const dropTab = (event: DragEvent, pane: WorkspacePane) => {
     event.preventDefault();
     event.stopPropagation();
-    setDropTarget(null);
+    setPaneDropTarget(null);
+    setTabDrop(null);
     setDraggingTab(null);
-    let dragged = draggingTab;
-    try {
-      const raw = event.dataTransfer.getData(TAB_MIME);
-      if (raw) dragged = JSON.parse(raw) as { id: string; fromPaneId: string };
-    } catch {
-      // Fall back to component state.
-    }
+    const dragged = readTabDrag(event) ?? draggingTab;
     if (!dragged) return;
-    onWorkspaceChange(moveTab(workspace, dragged.id, dragged.fromPaneId, paneId, toIndex));
+    const remaining = pane.tabs.filter((item) => item.id !== dragged.id);
+    const firstMovable = remaining.findIndex((item) => !item.pinned);
+    const floor = firstMovable < 0 ? remaining.length : firstMovable;
+    let insertAt = remaining.length;
+    if (tabDrop?.paneId === pane.id && tabDrop.targetId) {
+      const targetIndex = remaining.findIndex((item) => item.id === tabDrop.targetId);
+      if (targetIndex >= 0) {
+        insertAt = targetIndex + (tabDrop.side === 'after' ? 1 : 0);
+      }
+    }
+    insertAt = Math.max(floor, Math.min(insertAt, remaining.length));
+    onWorkspaceChange(moveTab(workspace, dragged.id, dragged.fromPaneId, pane.id, insertAt));
+  };
+
+  const clearDrag = () => {
+    setDraggingTab(null);
+    setTabDrop(null);
+    setPaneDropTarget(null);
   };
 
   const renderPaneBody = (pane: WorkspacePane) => {
@@ -171,17 +218,16 @@ export default function TabWorkspace({
           focus={activeNotePath}
           theme={theme}
           revision={graphRevision}
-          folders={folders}
+          selection={selection}
+          onSelect={onSelect}
+          onContextMenu={onContextMenu}
+          focusRequest={graphFocusRequest}
           onOpenNote={(path) => {
             const existing = workspace.panes.some((p) => p.tabs.some((t) => t.id === path));
             onWorkspaceChange(
               existing ? moveTab(workspace, path, pane.id, pane.id) : openNoteTab(workspace, path),
             );
           }}
-          onMoveFolder={onMoveFolder}
-          onMoveNote={onMoveNote}
-          onSetNoteColor={onSetNoteColor}
-          onSetFolderColor={onSetFolderColor}
           onStatus={onStatus}
         />
       );
@@ -207,60 +253,61 @@ export default function TabWorkspace({
   const renderPane = (pane: WorkspacePane) => (
     <section
       key={pane.id}
-      className={`workspace-pane ${dropTarget === pane.id ? 'is-drop-target' : ''}`}
+      className={`workspace-pane ${paneDropTarget === pane.id ? 'is-drop-target' : ''}`}
       onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes(TAB_MIME) && !draggingTab) return;
+        if (!hasTabDrag(event)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = 'move';
-        setDropTarget(pane.id);
+        setPaneDropTarget(pane.id);
       }}
       onDragLeave={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          setDropTarget((current) => (current === pane.id ? null : current));
+          setPaneDropTarget((current) => (current === pane.id ? null : current));
         }
       }}
-      onDrop={(event) => dropTab(event, pane.id)}
+      onDrop={(event) => dropTab(event, pane)}
     >
       <div
         className="pane-tabs"
         role="tablist"
         aria-label="Open tabs"
         onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes(TAB_MIME) && !draggingTab) return;
+          if (!hasTabDrag(event)) return;
           event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          if (!(event.target as HTMLElement).closest('.pane-tab')) {
+            setTabDrop({ paneId: pane.id, targetId: null, side: 'after' });
+            setPaneDropTarget(pane.id);
+          }
         }}
       >
-        {pane.tabs.map((tab, index) => {
+        {pane.tabs.map((tab) => {
           const color = tabColorFor(tab, allNotes);
           const active = pane.activeTabId === tab.id;
-          const menuOpen = colorMenu?.paneId === pane.id && colorMenu.tabId === tab.id;
+          const indicator = tabDrop?.paneId === pane.id && tabDrop.targetId === tab.id ? tabDrop.side : null;
           return (
             <div
               key={tab.id}
               className={`pane-tab ${active ? 'is-active' : ''} ${draggingTab?.id === tab.id ? 'is-dragging' : ''}`}
               draggable
               onDragStart={(event) => {
-                const item = { id: tab.id, fromPaneId: pane.id };
-                event.dataTransfer.setData(TAB_MIME, JSON.stringify(item));
-                event.dataTransfer.effectAllowed = 'move';
+                const item: DragTab = { id: tab.id, fromPaneId: pane.id };
+                startTabDrag(event, item);
                 setDraggingTab(item);
               }}
-              onDragEnd={() => {
-                setDraggingTab(null);
-                setDropTarget(null);
-              }}
+              onDragEnd={clearDrag}
               onDragOver={(event) => {
-                if (!event.dataTransfer.types.includes(TAB_MIME) && !draggingTab) return;
+                if (!hasTabDrag(event)) return;
                 event.preventDefault();
-                event.stopPropagation();
-                setDropTarget(pane.id);
+                event.dataTransfer.dropEffect = 'move';
+                const rect = event.currentTarget.getBoundingClientRect();
+                const side = event.clientX - rect.left > rect.width / 2 ? 'after' : 'before';
+                setTabDrop({ paneId: pane.id, targetId: tab.id, side });
+                setPaneDropTarget(pane.id);
               }}
-              onDrop={(event) => dropTab(event, pane.id, index)}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                setColorMenu(menuOpen ? null : { paneId: pane.id, tabId: tab.id });
-              }}
+              onDrop={(event) => dropTab(event, pane)}
             >
+              {indicator === 'before' && <span className="pane-tab-drop-indicator is-before" aria-hidden="true" />}
               <button
                 type="button"
                 role="tab"
@@ -275,41 +322,20 @@ export default function TabWorkspace({
               </button>
               <button
                 type="button"
-                className="pane-tab-color"
-                aria-label={`Color for ${tabLabel(tab, allNotes)}`}
-                title="Tab color"
-                onClick={() => setColorMenu(menuOpen ? null : { paneId: pane.id, tabId: tab.id })}
-              >
-                ◈
-              </button>
-              <button
-                type="button"
                 className="pane-tab-close"
                 aria-label={`Close ${tabLabel(tab, allNotes)}`}
                 title="Close tab"
-                onClick={() => {
-                  setColorMenu(null);
-                  onWorkspaceChange(closeTab(workspace, pane.id, tab.id));
-                }}
+                onClick={() => onWorkspaceChange(closeTab(workspace, pane.id, tab.id))}
               >
                 ×
               </button>
-              {menuOpen && (
-                <div className="tab-color-menu" role="menu" aria-label={`Color for ${tabLabel(tab, allNotes)}`}>
-                  <ColorPicker
-                    current={tab.color}
-                    title="Tab color"
-                    clearLabel="Use note color"
-                    onChoose={(next) => {
-                      onWorkspaceChange(setTabColor(workspace, pane.id, tab.id, next));
-                      setColorMenu(null);
-                    }}
-                  />
-                </div>
-              )}
+              {indicator === 'after' && <span className="pane-tab-drop-indicator is-after" aria-hidden="true" />}
             </div>
           );
         })}
+        {tabDrop?.paneId === pane.id && tabDrop.targetId === null && (
+          <span className="pane-tab-drop-indicator is-end" aria-hidden="true" />
+        )}
         <button
           type="button"
           className="pane-split-button"

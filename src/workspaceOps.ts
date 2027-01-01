@@ -149,12 +149,14 @@ export function moveTab(
   const to = state.panes.find((pane) => pane.id === toPaneId);
   if (!from || !to) return state;
   const tab = from.tabs.find((item) => item.id === tabId);
-  if (!tab) return state;
+  if (!tab || tab.pinned) return state;
 
   if (fromPaneId === toPaneId) {
     const remaining = from.tabs.filter((item) => item.id !== tabId);
+    const firstMovable = remaining.findIndex((item) => !item.pinned);
+    const floor = firstMovable < 0 ? remaining.length : firstMovable;
     const oldIndex = from.tabs.findIndex((item) => item.id === tabId);
-    const insertAt = Math.max(0, Math.min(toIndex ?? remaining.length, remaining.length));
+    const insertAt = Math.max(floor, Math.min(toIndex ?? remaining.length, remaining.length));
     if (oldIndex === insertAt) return state;
     remaining.splice(insertAt, 0, tab);
     return updatePane(state, fromPaneId, (pane) => ({ ...pane, tabs: remaining }));
@@ -165,7 +167,9 @@ export function moveTab(
     ? sourceTabs[sourceTabs.length - 1]?.id ?? null
     : from.activeTabId;
   const targetTabs = [...to.tabs];
-  const insertAt = Math.max(0, Math.min(toIndex ?? targetTabs.length, targetTabs.length));
+  const firstMovable = targetTabs.findIndex((item) => !item.pinned);
+  const floor = firstMovable < 0 ? targetTabs.length : firstMovable;
+  const insertAt = Math.max(floor, Math.min(toIndex ?? targetTabs.length, targetTabs.length));
   targetTabs.splice(insertAt, 0, tab);
 
   let panes = state.panes.map((pane) => {
