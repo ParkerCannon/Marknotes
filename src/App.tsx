@@ -208,6 +208,25 @@ export default function App() {
   }, [workspace]);
 
   useEffect(() => {
+    if (!vaultMenuOpen) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      // The toggle button handles its own click; clicking anywhere else closes the menu.
+      if (target?.closest('.vault-menu, .sidebar-vault-menu')) return;
+      setVaultMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setVaultMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [vaultMenuOpen]);
+
+  useEffect(() => {
     const root = vaultRef.current?.path;
     if (!root) return;
     const timer = window.setTimeout(() => {

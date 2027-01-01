@@ -41,6 +41,7 @@ export default function NoteTab({
   const [preview, setPreview] = useState(false);
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [colorBusy, setColorBusy] = useState(false);
+  const colorControlRef = useRef<HTMLDivElement | null>(null);
   const timers = useRef<Record<string, number>>({});
   const pending = useRef<Record<string, string>>({});
   const callbacks = useRef({ onNoteMetaUpdated, onStatus });
@@ -136,6 +137,24 @@ export default function NoteTab({
     [onAutoBackup, onNoteMetaUpdated, onStatus, path, save, vaultPath],
   );
 
+  useEffect(() => {
+    if (!colorMenuOpen) return;
+    const onDown = (event: PointerEvent) => {
+      if (!colorControlRef.current?.contains(event.target as Node | null)) {
+        setColorMenuOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setColorMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [colorMenuOpen]);
+
   const currentColor = isNoteColor(note?.meta.color) ? normalizeNoteColor(note.meta.color) : null;
 
   return (
@@ -153,7 +172,7 @@ export default function NoteTab({
           >
             {preview ? 'Source' : 'Preview'}
           </button>
-          <div className="note-color-control">
+          <div className="note-color-control" ref={colorControlRef}>
             <button
               type="button"
               className="icon-button color-picker-button"
