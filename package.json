@@ -22,7 +22,7 @@
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.3",
+    "@codemirror/view": "^6.44.5",
     "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
@@ -31,7 +31,7 @@
     "@tauri-apps/plugin-updater": "^2.14.1",
     "codemirror": "^6.0.2",
     "dompurify": "^3.2.7",
-    "marked": "^18.4.2",
+    "marked": "^18.4.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -40,8 +40,8 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4"
+    "vite": "^8.4.6"
   }
 }
