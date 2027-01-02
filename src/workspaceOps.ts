@@ -39,14 +39,65 @@ function activateTab(state: WorkspaceState, paneId: string, tabId: string): Work
   };
 }
 
+function activateOpenNote(state: WorkspaceState, path: string): WorkspaceState | null {
+  const panes = [...state.panes].sort(
+    (a, b) => Number(b.id === state.activePaneId) - Number(a.id === state.activePaneId),
+  );
+  const pane = panes.find((item) => item.tabs.some((tab) => tab.id === path));
+  return pane ? activateTab(state, pane.id, path) : null;
+}
+
+/** Shows a note in the active pane's current note tab, adding a tab only if it has none. */
 export function openNoteTab(state: WorkspaceState, path: string): WorkspaceState {
-  for (const pane of state.panes) {
-    if (pane.tabs.some((tab) => tab.id === path)) {
-      return activateTab(state, pane.id, path);
-    }
-  }
+  const open = activateOpenNote(state, path);
+  if (open) return open;
+  const pane = state.panes.find((item) => item.id === state.activePaneId);
+  const reusable = pane?.tabs.filter((tab) => tab.kind === 'note' || tab.kind === 'blank') ?? [];
+  const target = reusable.find((tab) => tab.id === pane?.activeTabId) ?? reusable[reusable.length - 1];
+  if (!pane || !target) return openNoteInNewTab(state, path);
+  return activateTab(
+    updatePane(state, pane.id, (item) => ({
+      ...item,
+      tabs: item.tabs.map((tab) => (tab.id === target.id ? noteTab(path) : tab)),
+    })),
+    pane.id,
+    path,
+  );
+}
+
+function noteTab(path: string): WorkspaceTab {
+  return { id: path, kind: 'note', path, color: null, pinned: false };
+}
+
+export function openBlankTab(state: WorkspaceState, paneId: string): WorkspaceState {
+  const pane = state.panes.find((item) => item.id === paneId);
+  const blank = pane?.tabs.find((tab) => tab.kind === 'blank');
+  if (blank) return activateTab(state, paneId, blank.id);
+  const id = `blank-${Date.now()}`;
+  const tab: WorkspaceTab = { id, kind: 'blank', path: null, color: null, pinned: false };
+  return activateTab(
+    updatePane(state, paneId, (item) => ({ ...item, tabs: [...item.tabs, tab] })),
+    paneId,
+    id,
+  );
+}
+
+export function closeOtherTabs(state: WorkspaceState, paneId: string, tabId: string): WorkspaceState {
+  return activateTab(
+    updatePane(state, paneId, (pane) => ({
+      ...pane,
+      tabs: pane.tabs.filter((tab) => tab.pinned || tab.id === tabId),
+    })),
+    paneId,
+    tabId,
+  );
+}
+
+export function openNoteInNewTab(state: WorkspaceState, path: string): WorkspaceState {
+  const open = activateOpenNote(state, path);
+  if (open) return open;
   const paneId = state.activePaneId;
-  const tab: WorkspaceTab = { id: path, kind: 'note', path, color: null, pinned: false };
+  const tab = noteTab(path);
   return activateTab(
     updatePane(state, paneId, (pane) => ({
       ...pane,
@@ -115,7 +166,7 @@ export function splitActivePane(state: WorkspaceState): WorkspaceState {
       ...state,
       panes: [{
         ...first,
-        tabs: [...first.tabs, ...second.tabs],
+        tabs: [...first.tabs, ...second.tabs.filter((tab) => !first.tabs.some((item) => item.id === tab.id))],
         activeTabId: second.activeTabId ?? first.activeTabId,
       }],
       activePaneId: first.id,
@@ -166,7 +217,7 @@ export function moveTab(
   const sourceActive = from.activeTabId === tabId
     ? sourceTabs[sourceTabs.length - 1]?.id ?? null
     : from.activeTabId;
-  const targetTabs = [...to.tabs];
+  const targetTabs = to.tabs.filter((item) => item.id !== tabId);
   const firstMovable = targetTabs.findIndex((item) => !item.pinned);
   const floor = firstMovable < 0 ? targetTabs.length : firstMovable;
   const insertAt = Math.max(floor, Math.min(toIndex ?? targetTabs.length, targetTabs.length));

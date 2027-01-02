@@ -8,11 +8,9 @@ import { markdown } from '@codemirror/lang-markdown';
 import { FORMAT_ACTIONS, formatKeymap } from './formatting';
 
 interface EditorProps {
-  path: string;
   content: string;
   focusToken: number;
-  onChange: (path: string, content: string) => void;
-  onFlush: (path: string, content: string) => void;
+  onChange: (content: string) => void;
 }
 
 const theme = EditorView.theme(
@@ -74,22 +72,21 @@ const highlightStyle = HighlightStyle.define([
   { tag: tags.invalid, color: 'var(--danger)', textDecoration: 'underline wavy' },
 ]);
 
-export default function Editor({ path, content, focusToken, onChange, onFlush }: EditorProps) {
+export default function Editor({ content, focusToken, onChange }: EditorProps) {
   const host = useRef<HTMLDivElement | null>(null);
   const view = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
-  const onFlushRef = useRef(onFlush);
-  const latest = useRef(content);
 
   onChangeRef.current = onChange;
-  onFlushRef.current = onFlush;
-  latest.current = content;
 
   useEffect(() => {
     if (!host.current) return;
 
+    const doc = content.replace(/\r\n?/g, '\n');
     const state = EditorState.create({
-      doc: content,
+      doc,
+      // Start below the frontmatter so typing right away cannot break it.
+      selection: { anchor: /^---\n[\s\S]*?\n---(?:\n|$)/.exec(doc)?.[0].length ?? 0 },
       extensions: [
         formatKeymap,
         basicSetup,
@@ -99,9 +96,7 @@ export default function Editor({ path, content, focusToken, onChange, onFlush }:
         syntaxHighlighting(highlightStyle),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
-          const value = update.state.doc.toString();
-          latest.current = value;
-          onChangeRef.current(path, value);
+          onChangeRef.current(update.state.doc.toString());
         }),
       ],
     });
@@ -110,13 +105,12 @@ export default function Editor({ path, content, focusToken, onChange, onFlush }:
     view.current = instance;
 
     return () => {
-      onFlushRef.current(path, latest.current);
       instance.destroy();
       view.current = null;
     };
-    // Recreate the editor only when switching notes.
+    // The parent remounts the editor to load different text.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, []);
 
   useEffect(() => {
     if (focusToken > 0) view.current?.focus();

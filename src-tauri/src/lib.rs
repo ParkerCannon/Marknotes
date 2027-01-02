@@ -191,9 +191,21 @@ fn read_note(root: String, path: String) -> Result<Note, String> {
 }
 
 #[tauri::command]
-fn write_note(root: String, path: String, content: String) -> Result<NoteMeta, String> {
+fn write_note(
+    root: String,
+    path: String,
+    content: String,
+    expected_hash: Option<String>,
+) -> Result<NoteMeta, String> {
     Vault::open(root)
-        .and_then(|vault| vault.write_note(&path, &content))
+        .and_then(|vault| vault.write_note(&path, &content, expected_hash.as_deref()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_note_copy(root: String, path: String, content: String) -> Result<NoteMeta, String> {
+    Vault::open(root)
+        .and_then(|vault| vault.save_note_copy(&path, &content))
         .map_err(|error| error.to_string())
 }
 
@@ -482,6 +494,7 @@ pub fn run() {
             list_folders,
             read_note,
             write_note,
+            save_note_copy,
             set_note_color,
             create_note,
             rename_note,

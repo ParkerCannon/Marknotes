@@ -1084,6 +1084,7 @@ button {
 }
 
 .pane-tab-close,
+.pane-new-tab,
 .pane-split-button {
   display: grid;
   place-items: center;
@@ -1108,6 +1109,7 @@ button {
 }
 
 .pane-tab-close:hover,
+.pane-new-tab:hover,
 .pane-split-button:hover {
   color: var(--text);
 }
@@ -1129,6 +1131,13 @@ button {
   position: relative;
   align-self: stretch;
   margin: 3px 2px;
+}
+
+.pane-new-tab {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  font-size: 17px;
 }
 
 .pane-split-button {
@@ -1280,6 +1289,23 @@ button {
   flex-wrap: wrap;
   gap: 6px;
   padding: 0 32px 8px;
+}
+
+.save-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 32px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.save-error span {
+  flex: 1 1 240px;
 }
 
 .editor-shell {

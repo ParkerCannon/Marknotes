@@ -17,6 +17,9 @@ pub enum CoreError {
     #[error("Note already exists: {0}")]
     NoteAlreadyExists(String),
 
+    #[error("Note changed on disk: {0}")]
+    NoteConflict(String),
+
     #[error("Invalid frontmatter: {0}")]
     Frontmatter(String),
 

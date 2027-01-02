@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
 import AssistantView from './AssistantView';
 import BackupView from './BackupView';
 import CanvasView from './CanvasView';
@@ -16,8 +16,10 @@ import type {
   WorkspaceTab,
 } from './types';
 import {
+  closeOtherTabs,
   closeTab,
   moveTab,
+  openBlankTab,
   openNoteTab,
   setActiveTab,
   splitActivePane,
@@ -88,6 +90,7 @@ function tabLabel(tab: WorkspaceTab, allNotes: NoteMeta[]): string {
       ?? tab.path?.split('/').pop()?.replace(/\.md$/i, '')
       ?? 'Note';
   }
+  if (tab.kind === 'blank') return 'New tab';
   return tab.kind.charAt(0).toUpperCase() + tab.kind.slice(1);
 }
 
@@ -115,6 +118,22 @@ export default function TabWorkspace({
   const [paneDropTarget, setPaneDropTarget] = useState<string | null>(null);
   const [tabDrop, setTabDrop] = useState<TabDrop | null>(null);
   const [draggingTab, setDraggingTab] = useState<DragTab | null>(null);
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; paneId: string; tabId: string } | null>(null);
+
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key !== 'Escape') return;
+      if (event.target instanceof Element && event.target.closest('.tab-menu')) return;
+      setTabMenu(null);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', close);
+    };
+  }, [tabMenu]);
 
   const hasTabDrag = (event: DragEvent) => {
     const types = Array.from(event.dataTransfer.types);
@@ -181,11 +200,20 @@ export default function TabWorkspace({
   };
 
   const renderPaneBody = (pane: WorkspacePane) => {
+    const openNote = (path: string) =>
+      onWorkspaceChange(openNoteTab({ ...workspace, activePaneId: pane.id }, path));
     const tab = pane.tabs.find((item) => item.id === pane.activeTabId) ?? null;
     if (!tab) {
       return (
         <div className="pane-empty">
           <p>Open a note or view in this pane.</p>
+        </div>
+      );
+    }
+    if (tab.kind === 'blank') {
+      return (
+        <div className="pane-empty">
+          <p>Choose a note to open it in this tab.</p>
         </div>
       );
     }
@@ -198,10 +226,7 @@ export default function TabWorkspace({
           focusToken={focusToken}
           onNoteMetaUpdated={onNoteMetaUpdated}
           onOpenNote={(path, heading) => {
-            const existing = workspace.panes.some((p) => p.tabs.some((t) => t.id === path));
-            onWorkspaceChange(
-              existing ? moveTab(workspace, path, pane.id, pane.id) : openNoteTab(workspace, path),
-            );
+            openNote(path);
             if (heading) onStatus(`Opened ${path}#${heading}`);
           }}
           onRename={onRenameNote}
@@ -222,21 +247,16 @@ export default function TabWorkspace({
           onSelect={onSelect}
           onContextMenu={onContextMenu}
           focusRequest={graphFocusRequest}
-          onOpenNote={(path) => {
-            const existing = workspace.panes.some((p) => p.tabs.some((t) => t.id === path));
-            onWorkspaceChange(
-              existing ? moveTab(workspace, path, pane.id, pane.id) : openNoteTab(workspace, path),
-            );
-          }}
+          onOpenNote={openNote}
           onStatus={onStatus}
         />
       );
     }
     if (tab.kind === 'canvas') {
-      return <CanvasView root={vaultPath} notes={allNotes} onOpenNote={(path) => onWorkspaceChange(openNoteTab(workspace, path))} onStatus={onStatus} />;
+      return <CanvasView root={vaultPath} notes={allNotes} onOpenNote={openNote} onStatus={onStatus} />;
     }
     if (tab.kind === 'query') {
-      return <QueryView root={vaultPath} onOpenNote={(path) => onWorkspaceChange(openNoteTab(workspace, path))} onStatus={onStatus} />;
+      return <QueryView root={vaultPath} onOpenNote={openNote} onStatus={onStatus} />;
     }
     if (tab.kind === 'backup') {
       return (
@@ -254,6 +274,9 @@ export default function TabWorkspace({
     <section
       key={pane.id}
       className={`workspace-pane ${paneDropTarget === pane.id ? 'is-drop-target' : ''}`}
+      onPointerDownCapture={() => {
+        if (workspace.activePaneId !== pane.id) onWorkspaceChange({ ...workspace, activePaneId: pane.id });
+      }}
       onDragOver={(event) => {
         if (!hasTabDrag(event)) return;
         event.preventDefault();
@@ -306,6 +329,10 @@ export default function TabWorkspace({
                 setPaneDropTarget(pane.id);
               }}
               onDrop={(event) => dropTab(event, pane)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setTabMenu({ x: event.clientX, y: event.clientY, paneId: pane.id, tabId: tab.id });
+              }}
             >
               {indicator === 'before' && <span className="pane-tab-drop-indicator is-before" aria-hidden="true" />}
               <button
@@ -338,6 +365,15 @@ export default function TabWorkspace({
         )}
         <button
           type="button"
+          className="pane-new-tab"
+          aria-label="New tab"
+          title="New tab"
+          onClick={() => onWorkspaceChange(openBlankTab(workspace, pane.id))}
+        >
+          +
+        </button>
+        <button
+          type="button"
           className="pane-split-button"
           aria-label={workspace.panes.length === 2 ? 'Merge panes' : 'Split view'}
           title={workspace.panes.length === 2 ? 'Merge panes' : 'Split view'}
@@ -367,6 +403,36 @@ export default function TabWorkspace({
         />
       )}
       {workspace.panes.length === 2 && renderPane(workspace.panes[1])}
+      {tabMenu && (
+        <div
+          className="graph-canvas-menu tab-menu"
+          role="menu"
+          aria-label="Tab options"
+          style={{ top: tabMenu.y + 4, left: Math.min(tabMenu.x, Math.max(8, window.innerWidth - 180)) }}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onWorkspaceChange(closeTab(workspace, tabMenu.paneId, tabMenu.tabId));
+              setTabMenu(null);
+            }}
+          >
+            Close tab
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onWorkspaceChange(closeOtherTabs(workspace, tabMenu.paneId, tabMenu.tabId));
+              setTabMenu(null);
+            }}
+          >
+            Close other tabs
+          </button>
+        </div>
+      )}
     </div>
   );
 }

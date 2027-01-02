@@ -78,7 +78,10 @@ pub fn ensure_id(content: &str) -> Result<(String, String)> {
     }
 
     let id = Ulid::generate().to_string();
-    let newline = newline_for(content);
+    Ok((insert_id(frontmatter, &body, newline_for(content), &id), id))
+}
+
+fn insert_id(frontmatter: Option<String>, body: &str, newline: &str, id: &str) -> String {
     let existing = frontmatter.unwrap_or_default();
     let updated = if existing.trim().is_empty() {
         format!("id: {id}{newline}")
@@ -86,8 +89,27 @@ pub fn ensure_id(content: &str) -> Result<(String, String)> {
         let trimmed = existing.trim_end_matches(['\r', '\n']);
         format!("{trimmed}{newline}id: {id}{newline}")
     };
+    join(&updated, body, newline)
+}
 
-    Ok((join(&updated, &body, newline), id))
+/// Returns the note id, if the content has one.
+pub fn id(content: &str) -> Option<String> {
+    split(content)
+        .0
+        .and_then(|fm| get_value(&fm, "id"))
+        .filter(|id| !id.is_empty())
+}
+
+/// Returns the content with its id replaced by (or set to) `id`.
+pub fn with_id(content: &str, id: &str) -> String {
+    let newline = newline_for(content);
+    let (frontmatter, body) = split(content);
+    let kept = frontmatter.map(|fm| {
+        fm.split_inclusive('\n')
+            .filter(|line| line.split_once(':').is_none_or(|(key, _)| key.trim() != "id"))
+            .collect::<String>()
+    });
+    insert_id(kept, &body, newline, id)
 }
 
 pub fn title(content: &str, path: &Path) -> String {

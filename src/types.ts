@@ -203,7 +203,7 @@ export interface BackupResult {
   pendingChanges: number;
 }
 
-export type TabKind = 'note' | 'graph' | 'canvas' | 'query' | 'backup' | 'assistant';
+export type TabKind = 'note' | 'graph' | 'canvas' | 'query' | 'backup' | 'assistant' | 'blank';
 
 export interface WorkspaceTab {
   id: string;

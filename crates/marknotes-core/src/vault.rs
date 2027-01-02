@@ -292,18 +292,56 @@ impl Vault {
         })
     }
 
-    pub fn write_note(&self, relative: &str, content: &str) -> Result<NoteMeta> {
+    /// Writes a note. `expected_hash` is the hash of the version the caller
+    /// loaded; the write is refused if the file has changed since then, or if
+    /// the content carries the id of a different note.
+    pub fn write_note(
+        &self,
+        relative: &str,
+        content: &str,
+        expected_hash: Option<&str>,
+    ) -> Result<NoteMeta> {
         let path = self.resolve(relative)?;
         if !path.is_file() {
             return Err(CoreError::NoteNotFound(relative.to_string()));
         }
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+        let current = fs::read_to_string(&path)?;
+        if expected_hash.is_some_and(|expected| expected != hash(&current)) {
+            return Err(CoreError::NoteConflict(relative.to_string()));
         }
 
-        let (content, _) = frontmatter::ensure_id(content)?;
+        let content = match (frontmatter::id(content), frontmatter::id(&current)) {
+            (Some(new), Some(old)) if new != old => {
+                return Err(CoreError::NoteConflict(format!(
+                    "{relative} (the text belongs to a different note)"
+                )));
+            }
+            (None, Some(old)) => frontmatter::with_id(content, &old),
+            _ => frontmatter::ensure_id(content)?.0,
+        };
         atomic_write(&path, content.as_bytes())?;
         self.meta_from(&path, &content)
+    }
+
+    /// Saves content that could not be written to its own note as a new note
+    /// beside it, with a new id.
+    pub fn save_note_copy(&self, relative: &str, content: &str) -> Result<NoteMeta> {
+        let path = self.resolve(relative)?;
+        let directory = path.parent().unwrap_or(&self.root).to_path_buf();
+        fs::create_dir_all(&directory)?;
+        let stem = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Untitled".to_string());
+        let mut candidate = directory.join(format!("{stem} (unsaved copy).md"));
+        let mut counter = 2;
+        while candidate.exists() {
+            candidate = directory.join(format!("{stem} (unsaved copy {counter}).md"));
+            counter += 1;
+        }
+        let content = frontmatter::with_id(content, &ulid::Ulid::generate().to_string());
+        atomic_write(&candidate, content.as_bytes())?;
+        self.meta_from(&candidate, &content)
     }
 
     /// Sets or clears the note's graph color in frontmatter without rewriting
@@ -315,7 +353,7 @@ impl Vault {
         }
         let content = fs::read_to_string(&path)?;
         let updated = frontmatter::set_color(&content, color)?;
-        self.write_note(relative, &updated)
+        self.write_note(relative, &updated, Some(&hash(&content)))
     }
 
     pub fn create_note(&self, folder: Option<&str>, title: Option<&str>) -> Result<Note> {
@@ -976,6 +1014,45 @@ mod tests {
             && e.target == "Destination/Moving"));
 
         assert!(vault.move_folder("Destination/Moving", Some("Destination")).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_to_overwrite_a_note_with_another_notes_text() {
+        let root = std::env::temp_dir().join(format!("marknotes-write-{}", Ulid::generate()));
+        let vault = Vault::open(&root).unwrap();
+        fs::write(root.join("A.md"), "---\nid: AAA\n---\nAlpha\n").unwrap();
+        fs::write(root.join("B.md"), "---\nid: BBB\n---\nBeta\n").unwrap();
+        fs::write(root.join("Plain.md"), "Plain\n").unwrap();
+        let a = vault.read_note("A.md").unwrap();
+        let b = vault.read_note("B.md").unwrap();
+
+        assert!(matches!(
+            vault.write_note("B.md", &a.content, Some(&b.meta.hash)),
+            Err(CoreError::NoteConflict(_))
+        ));
+        assert!(matches!(
+            vault.write_note("B.md", "Plain\n", Some(&a.meta.hash)),
+            Err(CoreError::NoteConflict(_))
+        ));
+        assert_eq!(fs::read_to_string(root.join("B.md")).unwrap(), b.content);
+
+        // A note without an id gets one on first save and keeps it afterwards.
+        let plain = vault.read_note("Plain.md").unwrap();
+        let first = vault.write_note("Plain.md", "Edit 1\n", Some(&plain.meta.hash)).unwrap();
+        let id = frontmatter::id(&fs::read_to_string(root.join("Plain.md")).unwrap()).unwrap();
+        assert!(vault.write_note("Plain.md", "Stale\n", Some(&plain.meta.hash)).is_err());
+        vault.write_note("Plain.md", "Edit 2\n", Some(&first.hash)).unwrap();
+        let saved = fs::read_to_string(root.join("Plain.md")).unwrap();
+        assert_eq!(frontmatter::id(&saved).unwrap(), id);
+        assert!(saved.ends_with("Edit 2\n"));
+
+        let copy = vault.save_note_copy("B.md", "---\nid: BBB\ncolor: \"#4f6f52\"\n---\nMine\n").unwrap();
+        assert_eq!(copy.path, "B (unsaved copy).md");
+        let copied = fs::read_to_string(root.join(&copy.path)).unwrap();
+        assert_ne!(frontmatter::id(&copied).unwrap(), "BBB");
+        assert!(copied.contains("#4f6f52") && copied.ends_with("Mine\n"));
+        assert_eq!(fs::read_to_string(root.join("B.md")).unwrap(), b.content);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import NoteTab from './NoteTab';
+import { flushOpenNotes } from './noteSaves';
 import { applyTheme, preferredTheme, type Theme } from './theme';
 import type { NoteMeta } from './types';
 
@@ -69,6 +70,7 @@ export default function NoteWindow({ vaultPath, initialPath }: NoteWindowProps) 
       const next = window.prompt('New note path (relative to vault)', from);
       if (next === null || next === from) return;
       try {
+        await flushOpenNotes();
         await api.renameNote(vaultPath, from, next);
         setPath(next);
         setTitle(next.split('/').pop()?.replace(/\.md$/i, '') ?? 'Note');
@@ -85,6 +87,7 @@ export default function NoteWindow({ vaultPath, initialPath }: NoteWindowProps) 
     async (target: string) => {
       if (!window.confirm(`Delete ${target}? This cannot be undone in Marknotes.`)) return;
       try {
+        await flushOpenNotes().catch(() => undefined);
         await api.deleteNote(vaultPath, target);
         autoBackup();
         await getCurrentWindow().close();

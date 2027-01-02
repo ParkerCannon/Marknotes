@@ -10,7 +10,8 @@ interface ItemContextMenuProps {
   folders: FolderMeta[];
   colors: ReadonlyMap<string, string | null>;
   onClose: () => void;
-  onOpenNotes: (paths: string[]) => void;
+  onOpenNote: (path: string) => void;
+  onOpenInNewTabs: (paths: string[]) => void;
   onOpenInNewWindow: (paths: string[]) => void;
   onOpenExternally: (paths: string[]) => void;
   onSetColor: (selection: SelectionItem[], color: string | null) => void;
@@ -31,7 +32,8 @@ export default function ItemContextMenu({
   folders,
   colors,
   onClose,
-  onOpenNotes,
+  onOpenNote,
+  onOpenInNewTabs,
   onOpenInNewWindow,
   onOpenExternally,
   onSetColor,
@@ -80,12 +82,21 @@ export default function ItemContextMenu({
 
       {notes.length > 0 && (
         <div className="context-menu-section">
+          {notes.length === 1 && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => { onOpenNote(notes[0]); onClose(); }}
+            >
+              Open note
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
-            onClick={() => { onOpenNotes(notes); onClose(); }}
+            onClick={() => { onOpenInNewTabs(notes); onClose(); }}
           >
-            Open {notes.length === 1 ? 'note' : `${notes.length} notes`}
+            {notes.length === 1 ? 'Open in new tab' : `Open ${notes.length} notes in new tabs`}
           </button>
           <button
             type="button"

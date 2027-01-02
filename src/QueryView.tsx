@@ -113,7 +113,7 @@ export default function QueryView({ root, onOpenNote, onStatus }: QueryViewProps
     const content = `# ${name}\n\n` + '```marknotes-query\n' + source + '\n```\n';
     try {
       const note = await api.createNote(root, null, name);
-      await api.writeNote(root, note.meta.path, content);
+      await api.writeNote(root, note.meta.path, content, note.meta.hash);
       const items = await refreshSaved();
       const created = items.find((item) => item.path === note.meta.path);
       if (created) {

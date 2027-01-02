@@ -4,7 +4,8 @@ import ColorPicker from './ColorPicker';
 import Editor from './Editor';
 import Preview from './Preview';
 import { isNoteColor, normalizeNoteColor } from './noteColors';
-import type { Note, NoteMeta } from './types';
+import { noteKey, registerOpenNote, trackSave, waitForSave } from './noteSaves';
+import type { NoteMeta } from './types';
 
 const SAVE_DELAY_MS = 650;
 
@@ -21,11 +22,27 @@ interface NoteTabProps {
   onStatus: (status: string) => void;
 }
 
+interface NoteSession {
+  /** Hash of the file version the text is based on; null until loaded. */
+  base: string | null;
+  text: string;
+  /** Edited text that is not on disk yet. */
+  unsaved: string | null;
+  timer: number;
+  queue: Promise<void>;
+  closed: boolean;
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export default function NoteTab({
+/** One open note. Each note gets its own instance, so text never crosses files. */
+export default function NoteTab(props: NoteTabProps) {
+  return <OpenNote key={noteKey(props.vaultPath, props.path)} {...props} />;
+}
+
+function OpenNote({
   vaultPath,
   path,
   allNotes,
@@ -37,81 +54,134 @@ export default function NoteTab({
   onAutoBackup,
   onStatus,
 }: NoteTabProps) {
-  const [note, setNote] = useState<Note | null>(null);
+  const [meta, setMeta] = useState<NoteMeta | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [editorVersion, setEditorVersion] = useState(0);
   const [preview, setPreview] = useState(false);
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [colorBusy, setColorBusy] = useState(false);
   const colorControlRef = useRef<HTMLDivElement | null>(null);
-  const timers = useRef<Record<string, number>>({});
-  const pending = useRef<Record<string, string>>({});
-  const callbacks = useRef({ onNoteMetaUpdated, onStatus });
-  callbacks.current = { onNoteMetaUpdated, onStatus };
+  const session = useRef<NoteSession>({
+    base: null,
+    text: '',
+    unsaved: null,
+    timer: 0,
+    queue: Promise.resolve(),
+    closed: false,
+  });
+  const callbacks = useRef({ onNoteMetaUpdated, onAutoBackup, onStatus });
+  callbacks.current = { onNoteMetaUpdated, onAutoBackup, onStatus };
 
-  useEffect(() => {
-    let cancelled = false;
-    setNote(null);
-    api
-      .readNote(vaultPath, path)
-      .then((loaded) => {
-        if (!cancelled) {
-          setNote(loaded);
-          callbacks.current.onNoteMetaUpdated(loaded.meta);
-        }
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) callbacks.current.onStatus(`Could not open note: ${message(error)}`);
-      });
-    return () => {
-      cancelled = true;
-      for (const timer of Object.values(timers.current)) window.clearTimeout(timer);
-      timers.current = {};
-    };
-  }, [vaultPath, path]);
-
-  const save = useCallback(
-    async (notePath: string, content: string) => {
-      if (timers.current[notePath]) {
-        window.clearTimeout(timers.current[notePath]);
-        delete timers.current[notePath];
-      }
-      delete pending.current[notePath];
+  const save = useCallback((): Promise<void> => {
+    const current = session.current;
+    window.clearTimeout(current.timer);
+    const run = async () => {
+      const text = current.unsaved;
+      if (text === null || current.base === null) return;
+      callbacks.current.onStatus('Saving…');
       try {
-        setStatusSaving();
-        const meta = await api.writeNote(vaultPath, notePath, content);
-        setNote((current) =>
-          current && current.meta.path === notePath ? { ...current, meta, content } : current,
-        );
-        onNoteMetaUpdated(meta);
-        onStatus(
+        const saved = await api.writeNote(vaultPath, path, text, current.base);
+        current.base = saved.hash;
+        if (current.unsaved === text) current.unsaved = null;
+        setMeta(saved);
+        setSaveError(null);
+        callbacks.current.onNoteMetaUpdated(saved);
+        callbacks.current.onStatus(
           `Saved ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(new Date())}`,
         );
-        onAutoBackup();
+        callbacks.current.onAutoBackup();
       } catch (error) {
-        onStatus(`Save failed: ${message(error)}`);
+        setSaveError(message(error));
+        callbacks.current.onStatus(`Save failed: ${message(error)}`);
+        throw error;
       }
+    };
+    if (current.unsaved === null) return current.queue.catch(() => undefined);
+    const next = current.queue.then(run, run);
+    current.queue = next;
+    trackSave(noteKey(vaultPath, path), next);
+    return next;
+  }, [path, vaultPath]);
+
+  const reload = useCallback(
+    async (discardEdits = false) => {
+      const current = session.current;
+      await current.queue.catch(() => undefined);
+      if (current.unsaved !== null && !discardEdits) return;
+      const loaded = await api.readNote(vaultPath, path);
+      if (current.closed || (current.unsaved !== null && !discardEdits)) return;
+      if (loaded.meta.hash === current.base && current.unsaved === null) return;
+      window.clearTimeout(current.timer);
+      current.base = loaded.meta.hash;
+      current.text = loaded.content;
+      current.unsaved = null;
+      setMeta(loaded.meta);
+      setSaveError(null);
+      setEditorVersion((value) => value + 1);
+      callbacks.current.onNoteMetaUpdated(loaded.meta);
     },
-    [onAutoBackup, onNoteMetaUpdated, onStatus, vaultPath],
+    [path, vaultPath],
   );
 
-  const setStatusSaving = () => onStatus('Saving…');
+  useEffect(() => {
+    const current = session.current;
+    current.closed = false;
+    void (async () => {
+      // A save from a tab that just closed must land before the note is read.
+      await waitForSave(noteKey(vaultPath, path));
+      try {
+        const loaded = await api.readNote(vaultPath, path);
+        if (current.closed) return;
+        current.base = loaded.meta.hash;
+        current.text = loaded.content;
+        setMeta(loaded.meta);
+        callbacks.current.onNoteMetaUpdated(loaded.meta);
+      } catch (error) {
+        if (current.closed) return;
+        setLoadError(message(error));
+        callbacks.current.onStatus(`Could not open note: ${message(error)}`);
+      }
+    })();
+    const unregister = registerOpenNote(save);
+    return () => {
+      current.closed = true;
+      unregister();
+      if (current.unsaved === null) return;
+      save().catch(async () => {
+        if (current.unsaved === null) return;
+        try {
+          const copy = await api.saveNoteCopy(vaultPath, path, current.unsaved);
+          callbacks.current.onStatus(`Your edits were saved separately as ${copy.path}`);
+        } catch (error) {
+          callbacks.current.onStatus(`Could not save your edits to ${path}: ${message(error)}`);
+        }
+      });
+    };
+  }, [path, save, vaultPath]);
 
-  const flush = useCallback(
-    (notePath: string, content: string) => {
-      void save(notePath, content);
-    },
-    [save],
-  );
+  const listedHash = allNotes.find((note) => note.path === path)?.hash;
+  useEffect(() => {
+    if (session.current.base === null || !listedHash || listedHash === session.current.base) return;
+    reload().catch(() => undefined);
+  }, [listedHash, reload]);
 
-  const queueSave = useCallback(
-    (notePath: string, content: string) => {
-      pending.current[notePath] = content;
-      if (timers.current[notePath]) window.clearTimeout(timers.current[notePath]);
-      timers.current[notePath] = window.setTimeout(() => {
-        const value = pending.current[notePath];
-        delete pending.current[notePath];
-        delete timers.current[notePath];
-        if (value !== undefined) void save(notePath, value);
-      }, SAVE_DELAY_MS);
+  useEffect(() => {
+    // Picks up edits made in another window or app while this one was inactive.
+    const onFocus = () => {
+      if (session.current.base !== null) reload().catch(() => undefined);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [reload]);
+
+  const handleChange = useCallback(
+    (text: string) => {
+      const current = session.current;
+      current.text = text;
+      current.unsaved = text;
+      window.clearTimeout(current.timer);
+      current.timer = window.setTimeout(() => void save().catch(() => undefined), SAVE_DELAY_MS);
     },
     [save],
   );
@@ -120,11 +190,9 @@ export default function NoteTab({
     async (color: string | null) => {
       setColorBusy(true);
       try {
-        if (pending.current[path] !== undefined) await save(path, pending.current[path]);
+        await save();
         await api.setNoteColor(vaultPath, path, color);
-        const updated = await api.readNote(vaultPath, path);
-        setNote(updated);
-        onNoteMetaUpdated(updated.meta);
+        await reload();
         setColorMenuOpen(false);
         onStatus(color ? `Note color set to ${color}` : 'Note color cleared');
         onAutoBackup();
@@ -134,8 +202,22 @@ export default function NoteTab({
         setColorBusy(false);
       }
     },
-    [onAutoBackup, onNoteMetaUpdated, onStatus, path, save, vaultPath],
+    [onAutoBackup, onStatus, path, reload, save, vaultPath],
   );
+
+  const keepMineAsCopy = async () => {
+    const text = session.current.unsaved;
+    if (text === null) return;
+    try {
+      const copy = await api.saveNoteCopy(vaultPath, path, text);
+      session.current.unsaved = null;
+      setSaveError(null);
+      onStatus(`Your edits were saved separately as ${copy.path}`);
+      onOpenNote(copy.path);
+    } catch (error) {
+      onStatus(`Could not save a copy: ${message(error)}`);
+    }
+  };
 
   useEffect(() => {
     if (!colorMenuOpen) return;
@@ -155,13 +237,13 @@ export default function NoteTab({
     };
   }, [colorMenuOpen]);
 
-  const currentColor = isNoteColor(note?.meta.color) ? normalizeNoteColor(note.meta.color) : null;
+  const currentColor = isNoteColor(meta?.color) ? normalizeNoteColor(meta.color) : null;
 
   return (
     <>
       <div className="note-header">
         <div className="note-heading">
-          <h1>{note?.meta.title ?? path.split('/').pop()?.replace(/\.md$/i, '') ?? 'Note'}</h1>
+          <h1>{meta?.title ?? path.split('/').pop()?.replace(/\.md$/i, '') ?? 'Note'}</h1>
           <span className="note-path">{path}</span>
         </div>
         <div className="note-actions">
@@ -177,7 +259,7 @@ export default function NoteTab({
               type="button"
               className="icon-button color-picker-button"
               onClick={() => setColorMenuOpen((open) => !open)}
-              disabled={colorBusy}
+              disabled={colorBusy || !meta}
               aria-label="Note color"
               aria-expanded={colorMenuOpen}
               aria-haspopup="menu"
@@ -204,35 +286,52 @@ export default function NoteTab({
           </button>
         </div>
       </div>
-      {note && note.meta.tags.length > 0 && (
+      {saveError && (
+        <div className="save-error" role="alert">
+          <span>
+            {saveError.startsWith('Note changed on disk')
+              ? 'This note changed outside this tab, so your latest edits are not saved yet.'
+              : `Your latest edits are not saved yet: ${saveError}`}
+          </span>
+          <button type="button" className="button subtle" onClick={() => void keepMineAsCopy()}>
+            Save mine as a copy
+          </button>
+          <button
+            type="button"
+            className="button subtle"
+            onClick={() => reload(true).catch((error) => onStatus(`Could not reload note: ${message(error)}`))}
+          >
+            Discard mine and reload
+          </button>
+        </div>
+      )}
+      {meta && meta.tags.length > 0 && (
         <div className="tag-row">
-          {note.meta.tags.map((tag) => (
+          {meta.tags.map((tag) => (
             <span key={tag} className="tag-chip">#{tag}</span>
           ))}
         </div>
       )}
-      {note && preview ? (
+      {meta && preview ? (
         <Preview
           root={vaultPath}
           path={path}
-          content={note.content}
+          content={session.current.text}
           notes={allNotes}
           heading={null}
           onOpenNote={(target, heading) => onOpenNote(target, heading)}
           onStatus={onStatus}
         />
-      ) : note ? (
+      ) : meta ? (
         <Editor
-          key={path}
-          path={path}
-          content={note.content}
+          key={editorVersion}
+          content={session.current.text}
           focusToken={focusToken}
-          onChange={queueSave}
-          onFlush={flush}
+          onChange={handleChange}
         />
       ) : (
         <div className="empty-state">
-          <p>Loading note…</p>
+          <p>{loadError ? `Could not open note: ${loadError}` : 'Loading note…'}</p>
         </div>
       )}
     </>

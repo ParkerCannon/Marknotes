@@ -45,8 +45,10 @@ export const api = {
     invoke<NoteMeta[]>('list_notes', { root, query: query ?? null }),
   listFolders: (root: string) => invoke<FolderMeta[]>('list_folders', { root }),
   readNote: (root: string, path: string) => invoke<Note>('read_note', { root, path }),
-  writeNote: (root: string, path: string, content: string) =>
-    invoke<NoteMeta>('write_note', { root, path, content }),
+  writeNote: (root: string, path: string, content: string, expectedHash: string) =>
+    invoke<NoteMeta>('write_note', { root, path, content, expectedHash }),
+  saveNoteCopy: (root: string, path: string, content: string) =>
+    invoke<NoteMeta>('save_note_copy', { root, path, content }),
   setNoteColor: (root: string, path: string, color: string | null) =>
     invoke<NoteMeta>('set_note_color', { root, path, color }),
   createNote: (root: string, folder: string | null, title: string | null) =>

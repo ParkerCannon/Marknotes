@@ -10,6 +10,7 @@ import UpdateStatus from './UpdateStatus';
 import { useUpdater } from './useUpdater';
 import { isNoteColor, normalizeNoteColor } from './noteColors';
 import { menuSelection, normalizeSelection, selectionKey, type SelectionItem } from './selection';
+import { flushOpenNotes } from './noteSaves';
 import { openNoteWindow } from './windows';
 import { applyTheme, preferredTheme, rememberTheme, type Theme } from './theme';
 import type {
@@ -21,11 +22,11 @@ import type {
 } from './types';
 import {
   defaultWorkspace,
+  openNoteInNewTab,
   openNoteTab,
   openViewTab,
   pruneWorkspace,
   remapWorkspacePaths,
-  setActiveTab,
 } from './workspaceOps';
 
 function SunIcon() {
@@ -169,7 +170,7 @@ export default function App() {
       const saved = await api.loadWorkspace(info.path).catch(() => null);
       const existing = new Set(items.map((item) => item.path));
       const nextWorkspace = saved
-        ? pruneWorkspace(saved, existing)
+        ? pruneWorkspace({ ...saved, vaultPath: info.path }, existing)
         : defaultWorkspace(info.path, items[0]?.path ?? null);
       handleWorkspaceChange(nextWorkspace);
       setStatus(`Opened ${info.name}`);
@@ -317,6 +318,16 @@ export default function App() {
     [expandAncestors, handleWorkspaceChange],
   );
 
+  const openNotesInNewTabs = useCallback(
+    (paths: string[]) => {
+      let next = workspaceRef.current ?? defaultWorkspace(vaultRef.current?.path ?? '');
+      for (const path of paths) next = openNoteInNewTab(next, path);
+      handleWorkspaceChange(next);
+      setSidebarOpen(false);
+    },
+    [handleWorkspaceChange],
+  );
+
   const openView = useCallback(
     (kind: TabKind) => {
       const current = workspaceRef.current ?? defaultWorkspace(vaultRef.current?.path ?? '');
@@ -416,6 +427,7 @@ export default function App() {
       const next = window.prompt('New note path (relative to vault)', path);
       if (next === null || next === path) return;
       try {
+        await flushOpenNotes();
         await api.renameNote(root, path, next);
         await refreshNotes(root, query);
         const current = workspaceRef.current;
@@ -436,6 +448,7 @@ export default function App() {
       if (!root) return;
       if (!window.confirm(`Delete ${path}? This cannot be undone in Marknotes.`)) return;
       try {
+        await flushOpenNotes().catch(() => undefined);
         await api.deleteNote(root, path);
         await refreshNotes(root, query);
         const current = workspaceRef.current;
@@ -458,6 +471,7 @@ export default function App() {
       const root = vaultRef.current?.path;
       if (!root) return;
       try {
+        await flushOpenNotes();
         const result = await api.moveFolder(root, from, toParent);
         await refreshNotes(root, query);
         const current = workspaceRef.current;
@@ -483,6 +497,7 @@ export default function App() {
       const to = toFolder ? `${toFolder}/${name}` : name;
       if (to === from) return;
       try {
+        await flushOpenNotes();
         await api.renameNote(root, from, to);
         await refreshNotes(root, query);
         const current = workspaceRef.current;
@@ -520,10 +535,20 @@ export default function App() {
     setContextMenu({ x, y, selection: items });
   }, [updateSelection]);
 
+  const saveEditsFirst = useCallback(async () => {
+    try {
+      await flushOpenNotes();
+      return true;
+    } catch (error) {
+      setStatus(`Stopped because an open note could not be saved: ${message(error)}`);
+      return false;
+    }
+  }, []);
+
   const setSelectionColor = useCallback(
     async (items: SelectionItem[], color: string | null) => {
       const root = vaultRef.current?.path;
-      if (!root) return;
+      if (!root || !(await saveEditsFirst())) return;
       let done = 0;
       let failed = 0;
       for (const item of normalizeSelection(items)) {
@@ -550,13 +575,13 @@ export default function App() {
           : `Colored ${done} ${done === 1 ? 'item' : 'items'}`,
       );
     },
-    [autoBackup, handleNoteMetaUpdated, query, refreshNotes],
+    [autoBackup, handleNoteMetaUpdated, query, refreshNotes, saveEditsFirst],
   );
 
   const moveSelection = useCallback(
     async (items: SelectionItem[], toParent: string | null) => {
       const root = vaultRef.current?.path;
-      if (!root) return;
+      if (!root || !(await saveEditsFirst())) return;
       let done = 0;
       let failed = 0;
       let workspace = workspaceRef.current;
@@ -592,7 +617,7 @@ export default function App() {
           : `Moved ${done} ${done === 1 ? 'item' : 'items'} into ${toParent ?? 'vault root'}`,
       );
     },
-    [autoBackup, expandAncestors, handleWorkspaceChange, query, refreshNotes, updateSelection],
+    [autoBackup, expandAncestors, handleWorkspaceChange, query, refreshNotes, saveEditsFirst, updateSelection],
   );
 
   const deleteSelection = useCallback(
@@ -603,6 +628,7 @@ export default function App() {
       if (targets.length === 0) return;
       const label = targets.length === 1 ? `${targets[0].kind} ${targets[0].path}` : `${targets.length} items`;
       if (!window.confirm(`Delete ${label}? This cannot be undone in Marknotes.`)) return;
+      await flushOpenNotes().catch(() => undefined);
       let done = 0;
       let failed = 0;
       for (const item of targets) {
@@ -700,7 +726,9 @@ export default function App() {
       const key = event.key.toLowerCase();
       if (key === 's') {
         event.preventDefault();
-        setStatus('All changes saved');
+        void flushOpenNotes()
+          .then(() => setStatus('All changes saved'))
+          .catch((error: unknown) => setStatus(`Save failed: ${message(error)}`));
       } else if (key === 'n') {
         event.preventDefault();
         void newNote();
@@ -744,8 +772,8 @@ export default function App() {
             className={activeView === 'notes' ? 'is-active' : ''}
             onClick={() => {
               const firstNote = workspaceRef.current?.panes.flatMap((pane) => pane.tabs).find((tab) => tab.kind === 'note');
-              if (firstNote && workspaceRef.current) {
-                handleWorkspaceChange(setActiveTab(workspaceRef.current, workspaceRef.current.activePaneId, firstNote.id));
+              if (firstNote?.path) {
+                openNote(firstNote.path);
               } else {
                 void newNote();
               }
@@ -852,6 +880,10 @@ export default function App() {
                     key={item.path}
                     className={`note-row ${item.path === activeNotePath ? 'is-active' : ''}`}
                     onClick={() => openNote(item.path)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      openContextMenu(event.clientX, event.clientY, { kind: 'note', path: item.path });
+                    }}
                   >
                     <span className="note-row-title-line">
                       {isNoteColor(item.color) && (
@@ -1009,7 +1041,7 @@ export default function App() {
             </div>
           ) : workspace ? (
             <TabWorkspace
-              vaultPath={vault?.path ?? workspace.vaultPath}
+              vaultPath={workspace.vaultPath}
               workspace={workspace}
               onWorkspaceChange={handleWorkspaceChange}
               allNotes={allNotes}
@@ -1055,9 +1087,8 @@ export default function App() {
           folders={folders}
           colors={colorMap}
           onClose={() => setContextMenu(null)}
-          onOpenNotes={(paths) => {
-            for (const path of paths) openNote(path);
-          }}
+          onOpenNote={openNote}
+          onOpenInNewTabs={openNotesInNewTabs}
           onOpenInNewWindow={openNotesInWindows}
           onOpenExternally={(paths) => void openNotesExternally(paths)}
           onSetColor={(items, color) => void setSelectionColor(items, color)}

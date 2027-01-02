@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
+import { flushOpenNotes } from './noteSaves';
 
 export type UpdatePhase =
   | { kind: 'idle' }
@@ -62,6 +63,7 @@ export function useUpdater(): UpdaterState {
     let downloaded = 0;
     setPhase({ kind: 'downloading', percent: null });
     try {
+      await flushOpenNotes();
       await update.downloadAndInstall(
         (event) => {
           if (event.event === 'Started') {

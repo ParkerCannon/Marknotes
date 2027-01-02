@@ -15,6 +15,8 @@ use std::{
 use walkdir::WalkDir;
 
 const BATCH_MANIFEST: &str = ".marknotes-batch.json";
+const HISTORY_FOLDER: &str = "Marknotes History";
+const HISTORY_DAYS: usize = 30;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -389,10 +391,80 @@ fn plain_mirror_for(folder: &Path) -> PathBuf {
     }
 }
 
+/// Moves a mirrored file into today's history folder before it is replaced or
+/// removed, so a damaged note can never destroy its last good backup. The
+/// first version replaced each day is the one kept.
+fn keep_version(history: &Path, file: &Path, relative: &str, removing: bool) -> Result<()> {
+    let mut destination = history.join(relative);
+    if destination.exists() {
+        if !removing {
+            return Ok(());
+        }
+        let stem = destination.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        let extension = destination
+            .extension()
+            .map(|ext| format!(".{}", ext.to_string_lossy()))
+            .unwrap_or_default();
+        let time = Local::now().format("%H%M%S%3f");
+        destination.set_file_name(format!("{stem} ({time}){extension}"));
+    }
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::rename(file, destination)?;
+    Ok(())
+}
+
+fn update_mirror_file(source: &Path, mirror: &Path, relative: &str, history: &Path) -> Result<()> {
+    let destination = mirror.join(relative);
+    if destination.is_file() {
+        if fs::read(source)? == fs::read(&destination)? {
+            return Ok(());
+        }
+        keep_version(history, &destination, relative, false)?;
+    }
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::copy(source, &destination)?;
+    Ok(())
+}
+
+fn prune_history(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    let mut days: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path.file_name().is_some_and(|name| {
+                    chrono::NaiveDate::parse_from_str(&name.to_string_lossy(), "%Y-%m-%d").is_ok()
+                })
+        })
+        .collect();
+    days.sort();
+    let excess = days.len().saturating_sub(HISTORY_DAYS);
+    for day in days.into_iter().take(excess) {
+        let _ = fs::remove_dir_all(day);
+    }
+}
+
 fn sync_plain_mirror(root: &Path, settings_path: &Path, mode: BackupMode) -> Result<BackupResult> {
     let mut settings = load_settings_from(settings_path)?;
-    let mirror = PathBuf::from(&settings.folder).join("Marknotes Vault");
+    let folder = PathBuf::from(&settings.folder);
+    let mirror = folder.join("Marknotes Vault");
+    let history_root = folder.join(HISTORY_FOLDER);
+    let history = history_root.join(Local::now().format("%Y-%m-%d").to_string());
     fs::create_dir_all(&mirror)?;
+    if let (Ok(root), Ok(mirror)) = (root.canonicalize(), mirror.canonicalize()) {
+        if mirror.starts_with(root) {
+            return Err(CoreError::Backup(
+                "The backup folder is inside this vault. Choose a folder outside it".to_string(),
+            ));
+        }
+    }
     let files = collect_files(root)?;
     let dirs = collect_dirs(root)?;
     let current = file_hashes(root, &files)?;
@@ -429,7 +501,7 @@ fn sync_plain_mirror(root: &Path, settings_path: &Path, mode: BackupMode) -> Res
     }
     let pending = changed_files.len() + added_dirs.len() + deletes.len();
 
-    let today_marker = format!("-{}T", Local::now().format("%Y-%m-%d"));
+    let today_marker = format!("{}T", Local::now().format("%Y-%m-%d"));
     let already_daily = settings
         .last_snapshot
         .as_deref()
@@ -458,13 +530,9 @@ fn sync_plain_mirror(root: &Path, settings_path: &Path, mode: BackupMode) -> Res
             fs::create_dir_all(mirror.join(relative_path(root, dir)?))?;
         }
         for file in &files {
-            let destination = mirror.join(relative_path(root, file)?);
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(file, &destination)?;
+            update_mirror_file(file, &mirror, &relative_path(root, file)?, &history)?;
         }
-        prune_mirror(&mirror, &current, &current_dirs)?;
+        prune_mirror(&mirror, &current, &current_dirs, &history)?;
         settings.last_snapshot = Some(timestamp());
         settings.last_batch = None;
     } else {
@@ -472,22 +540,19 @@ fn sync_plain_mirror(root: &Path, settings_path: &Path, mode: BackupMode) -> Res
             fs::create_dir_all(mirror.join(relative_path(root, dir)?))?;
         }
         for file in changed_files {
-            let destination = mirror.join(relative_path(root, file)?);
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(file, &destination)?;
+            update_mirror_file(file, &mirror, &relative_path(root, file)?, &history)?;
         }
         for relative in &deletes {
             let path = mirror.join(relative);
             if path.is_file() {
-                fs::remove_file(path)?;
+                keep_version(&history, &path, relative, true)?;
             } else if path.is_dir() {
                 let _ = fs::remove_dir(path);
             }
         }
         settings.last_batch = Some(timestamp());
     }
+    prune_history(&history_root);
     settings.hashes = current;
     settings.dirs = sorted_dirs(&current_dirs);
     save_settings_to(settings_path, &settings)?;
@@ -505,6 +570,7 @@ fn prune_mirror(
     mirror: &Path,
     current: &HashMap<String, String>,
     current_dirs: &HashSet<String>,
+    history: &Path,
 ) -> Result<()> {
     for entry in WalkDir::new(mirror)
         .min_depth(1)
@@ -518,7 +584,7 @@ fn prune_mirror(
         };
         let key = relative.to_string_lossy().replace('\\', "/");
         if entry.file_type().is_file() && !current.contains_key(&key) {
-            fs::remove_file(entry.path())?;
+            keep_version(history, entry.path(), &key, true)?;
         } else if entry.file_type().is_dir() && !current_dirs.contains(&key) {
             let _ = fs::remove_dir(entry.path());
         }
@@ -1129,6 +1195,45 @@ mod tests {
         assert!(restore.join("New Empty").is_dir());
         assert!(!restore.join("Home.md").exists());
         assert_eq!(pending_changes(&restore, &load_settings_from(&settings_file).unwrap()).unwrap(), 0);
+
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn plain_backup_keeps_replaced_and_deleted_versions() {
+        let base = temp_dir("history");
+        let vault = base.join("vault");
+        let backups = base.join("backups");
+        let settings_file = base.join("backup.json");
+        fs::create_dir_all(vault.join("Sub")).unwrap();
+        fs::write(vault.join("Sub/CPU.md"), "original\n").unwrap();
+        fs::write(vault.join("Gone.md"), "gone\n").unwrap();
+        let folder = backups.to_string_lossy().to_string();
+        configure_with(&vault, &settings_file, folder, true, BackupMode::Daily).unwrap();
+        assert!(backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap().created);
+
+        fs::write(vault.join("Sub/CPU.md"), "damaged\n").unwrap();
+        fs::remove_file(vault.join("Gone.md")).unwrap();
+        // A second launch on the same day must leave the backup alone.
+        assert!(!backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap().created);
+        let mirror = backups.join("Marknotes Vault");
+        assert_eq!(fs::read_to_string(mirror.join("Sub/CPU.md")).unwrap(), "original\n");
+
+        for day in 1..=31 {
+            fs::create_dir_all(backups.join(HISTORY_FOLDER).join(format!("2020-01-{day:02}"))).unwrap();
+        }
+        let mut settings = load_settings_from(&settings_file).unwrap();
+        settings.last_snapshot = Some("2020-01-31T000000000".to_string());
+        save_settings_to(&settings_file, &settings).unwrap();
+        assert!(backup_now_with(&vault, &settings_file, BackupMode::Daily, None).unwrap().created);
+        assert_eq!(fs::read_to_string(mirror.join("Sub/CPU.md")).unwrap(), "damaged\n");
+        assert!(!mirror.join("Gone.md").exists());
+        let today = backups
+            .join(HISTORY_FOLDER)
+            .join(Local::now().format("%Y-%m-%d").to_string());
+        assert_eq!(fs::read_to_string(today.join("Sub/CPU.md")).unwrap(), "original\n");
+        assert_eq!(fs::read_to_string(today.join("Gone.md")).unwrap(), "gone\n");
+        assert_eq!(fs::read_dir(backups.join(HISTORY_FOLDER)).unwrap().count(), HISTORY_DAYS);
 
         fs::remove_dir_all(base).unwrap();
     }
